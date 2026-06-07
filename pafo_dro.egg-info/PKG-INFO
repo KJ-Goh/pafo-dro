@@ -1,0 +1,45 @@
+Metadata-Version: 2.4
+Name: pafo-dro
+Version: 0.1.0
+Summary: Faithful PAFO-DRO experiment framework wrapping validated comparison scripts.
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+Requires-Dist: numpy
+Requires-Dist: pandas
+Requires-Dist: scipy
+Requires-Dist: scikit-learn
+Requires-Dist: matplotlib
+Requires-Dist: pyyaml
+Requires-Dist: cvxpy>=1.4
+Requires-Dist: tensorflow
+Requires-Dist: Mosek
+
+# PAFO-DRO
+
+This package modularizes the four validated PAFO-DRO comparison scripts without changing their numerical kernels.
+
+The framework defaults to the dissertation comparison set:
+
+- `full_cvxpy`
+- `dualcore_cvxpy`
+- `p2l_cvxpy`
+- `pafo`
+
+The faithful kernels are vendored inside the package:
+
+- `pafo_dro/kernels/logistic.py`
+- `pafo_dro/kernels/svm.py`
+- `pafo_dro/kernels/eps_regression.py`
+- `pafo_dro/kernels/huber_regression.py`
+
+Run a default experiment:
+
+```bash
+python3 scripts/run_experiment.py --config configs/eps_superconductivity.yaml
+```
+
+Limit a smoke run to one rho:
+
+```bash
+python3 scripts/run_experiment.py --config configs/logistic_mnist.yaml --rho 1e-4
+```

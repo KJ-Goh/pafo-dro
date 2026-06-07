@@ -1,0 +1,65 @@
+{
+  "dataset": {
+    "attack": {
+      "boundary_label_flip_fraction": 0.1,
+      "gaussian_noise_std": 1.0,
+      "mode": "gaussian_boundary_label_flip",
+      "random_label_flip_fraction": 0.1,
+      "seed": 2
+    },
+    "local_path": "data/processed/mnist_1v7/mnist_1v7.npz",
+    "name": "mnist_1v7",
+    "seed": 2
+  },
+  "experiment": {
+    "name": "svm_mnist_seed2",
+    "output_dir": "results/seed_sweeps/svm_mnist/seed_2",
+    "results_file": "results.csv",
+    "seed": 2
+  },
+  "hyperparameters": {
+    "batch_cap_init": 64,
+    "bootstrap_batch": 64,
+    "bootstrap_min_T": 512,
+    "bootstrap_outer_iters": 0,
+    "bootstrap_strategy": "top_prefix",
+    "coreset_ratio": 0.15,
+    "inner_batch_size": 512,
+    "max_batch_absolute": 128,
+    "max_batch_fraction_of_T": 0.25,
+    "p2l_add_batch": 512,
+    "pafo_batching": "selected_prefix",
+    "pafo_progress": "selected_objective",
+    "pafo_tau_floor": 1e-12,
+    "pafo_variant": "selected_prefix_preferent",
+    "polish_batch": 512,
+    "polish_eta0": 0.05,
+    "polish_steps": 100,
+    "proj_K_inner": 10,
+    "proj_eta0": 0.25,
+    "stop_rule": "max",
+    "tau": 0.1,
+    "trust_eta_high": 0.75,
+    "trust_eta_low": 0.25,
+    "trust_grow": 1.5,
+    "trust_shrink": 0.5
+  },
+  "methods": [
+    "dualcore_cvxpy",
+    "pafo"
+  ],
+  "model": {
+    "kappa": 0.5,
+    "name": "svm",
+    "rho_grid": {
+      "num": 7,
+      "start": -4,
+      "stop": -1,
+      "type": "logspace"
+    }
+  },
+  "solver": {
+    "preference": "MOSEK",
+    "strict": false
+  }
+}

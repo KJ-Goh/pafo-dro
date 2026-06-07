@@ -1,0 +1,89 @@
+{
+  "dataset": {
+    "attack": {
+      "gaussian_feature_std": 0.25,
+      "huber_boundary_fraction": 0.1,
+      "leverage_attack_strength": 1.0,
+      "leverage_fraction": 0.0,
+      "mode": "gaussian_huber_boundary_target",
+      "outlier_fraction": 0.0,
+      "random_target_fraction": 0.0,
+      "random_target_std": 1.0,
+      "seed": 3
+    },
+    "local_path": "data/energydata_complete.csv",
+    "name": "appliances_energy",
+    "seed": 3,
+    "test_size": 0.2
+  },
+  "experiment": {
+    "name": "huber_appliances_energy_seed3",
+    "output_dir": "results/seed_sweeps/huber_appliances_energy/seed_3",
+    "results_file": "results.csv",
+    "seed": 3
+  },
+  "hyperparameters": {
+    "K_inner": 45,
+    "background_batch": 2048,
+    "background_size": 0,
+    "batch_cap_init": 512,
+    "bootstrap_batch": 512,
+    "bootstrap_min_T": 512,
+    "bootstrap_outer_iters": 1,
+    "candidate_batch_sizes": [
+      256,
+      512,
+      1024,
+      2048
+    ],
+    "coreset_ratio": 0.15,
+    "final_adam_lr": 0.002,
+    "final_adam_lr_decay": 0.0,
+    "final_lbfgs_ftol": 1e-09,
+    "final_lbfgs_gtol": 1e-06,
+    "final_lbfgs_maxiter": 50,
+    "final_polish_batch": 2048,
+    "final_polish_early_stop_every": 20,
+    "final_polish_early_stop_patience": 2,
+    "final_polish_early_stop_rel_tol": 0.0001,
+    "final_polish_mode": "mixed_adam",
+    "final_polish_step_scale": 0.03,
+    "final_polish_steps": 400,
+    "inner_batch_size": 2048,
+    "max_add": null,
+    "max_batch_absolute": 2048,
+    "max_batch_fraction_of_T": 1.0,
+    "mixed_polish_omega": 1.0,
+    "monitor_top_q": 384,
+    "p2l_add_batch": 1024,
+    "prepolish_validation_metric": "rmse",
+    "prepolish_validation_size": 1024,
+    "representative_batch_fraction": 0.0,
+    "restore_prepolish_if_worse": true,
+    "score_mode": "capped_abs_residual",
+    "step_scale": 0.6,
+    "stop_quantile": 0.995,
+    "tau_score": 1.0,
+    "use_background_set": false,
+    "warm_start_mode": "least_squares"
+  },
+  "methods": [
+    "dualcore_cvxpy",
+    "pafo"
+  ],
+  "model": {
+    "delta": 1.0,
+    "l2": 1e-08,
+    "name": "huber_regression",
+    "rho_grid": {
+      "num": 7,
+      "start": -4,
+      "stop": -1,
+      "type": "logspace"
+    }
+  },
+  "solver": {
+    "preference": "MOSEK",
+    "strict": false
+  }
+}

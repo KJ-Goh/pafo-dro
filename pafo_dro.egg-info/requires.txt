@@ -1,0 +1,9 @@
+numpy
+pandas
+scipy
+scikit-learn
+matplotlib
+pyyaml
+cvxpy>=1.4
+tensorflow
+Mosek

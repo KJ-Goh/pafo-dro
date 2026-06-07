@@ -1,0 +1,58 @@
+experiment:
+  name: svm_mnist
+  seed: 0
+  output_dir: results/svm_mnist_preferent
+  results_file: results.csv
+
+dataset:
+  name: mnist_1v7
+  local_path: data/processed/mnist_1v7/mnist_1v7.npz
+  attack:
+    mode: gaussian_boundary_label_flip
+    gaussian_noise_std: 1.0
+    random_label_flip_fraction: 0.10
+    boundary_label_flip_fraction: 0.10
+    seed: 123
+
+model:
+  name: svm
+  kappa: 0.5
+  rho_grid: {type: logspace, start: -4, stop: -1, num: 7}
+
+solver:
+  preference: MOSEK
+  strict: false
+
+methods: [full_cvxpy, dualcore_cvxpy, p2l_cvxpy, pafo]
+
+hyperparameters:
+  coreset_ratio: 0.15
+
+  tau: 0.1
+  stop_rule: max
+  p2l_add_batch: 512
+
+  pafo_variant: selected_prefix_preferent
+  pafo_batching: selected_prefix
+  pafo_progress: selected_objective
+  pafo_tau_floor: 1.0e-12
+
+  proj_K_inner: 10
+  proj_eta0: 0.25
+  inner_batch_size: 512
+  polish_steps: 100
+  polish_batch: 512
+  polish_eta0: 0.05
+
+  bootstrap_outer_iters: 0
+  bootstrap_batch: 64
+  bootstrap_min_T: 512
+  bootstrap_strategy: top_prefix
+
+  batch_cap_init: 64
+  max_batch_absolute: 128
+  max_batch_fraction_of_T: 0.25
+  trust_eta_low: 0.25
+  trust_eta_high: 0.75
+  trust_shrink: 0.5
+  trust_grow: 1.5

@@ -1,0 +1,79 @@
+{
+  "dataset": {
+    "attack": {
+      "gaussian_feature_std": 0.25,
+      "leverage_fraction": 0.1,
+      "leverage_target_strength": 2.0,
+      "mode": "gaussian_tube_boundary_target",
+      "outlier_fraction": 0.0,
+      "random_target_fraction": 0.1,
+      "random_target_std": 2.0,
+      "seed": 3,
+      "tube_boundary_fraction": 0.1
+    },
+    "local_path": "data/superconductivty+data/train.csv",
+    "name": "superconductivity",
+    "seed": 3,
+    "test_size": 0.2
+  },
+  "experiment": {
+    "name": "eps_superconductivity_seed3",
+    "output_dir": "results/seed_sweeps/eps_superconductivity/seed_3",
+    "results_file": "results.csv",
+    "seed": 3
+  },
+  "hyperparameters": {
+    "K_inner": 10,
+    "batch_cap_init": 512,
+    "bootstrap_batch": 512,
+    "bootstrap_min_T": 512,
+    "bootstrap_outer_iters": 1,
+    "bootstrap_strategy": "top_prefix",
+    "coreset_ratio": 0.15,
+    "final_adam_lr": 0.005,
+    "final_adam_lr_decay": 0.0,
+    "final_lbfgs_ftol": 1e-09,
+    "final_lbfgs_gtol": 1e-06,
+    "final_lbfgs_maxiter": 50,
+    "final_polish_batch": 2048,
+    "final_polish_mode": "adam",
+    "final_polish_step_scale": 0.05,
+    "final_polish_steps": 1200,
+    "inner_batch_size": 4096,
+    "max_batch_absolute": 2048,
+    "max_batch_fraction_of_T": 1.0,
+    "p2l_add_batch": 1024,
+    "pafo_tau_floor": 1e-12,
+    "pafo_variant": "selected_prefix_preferent",
+    "ratio_clip": 10.0,
+    "score_mode": "tube_excess",
+    "step_scale": 0.8,
+    "stop_rule": "max",
+    "tau_score": 0.1,
+    "trust_eps": 1e-06,
+    "trust_eta_high": 0.75,
+    "trust_eta_low": 0.25,
+    "trust_grow": 1.5,
+    "trust_shrink": 0.5,
+    "warm_start_mode": "zero"
+  },
+  "methods": [
+    "dualcore_cvxpy",
+    "pafo"
+  ],
+  "model": {
+    "epsilon": 0.5,
+    "l2": 1e-08,
+    "name": "eps_regression",
+    "rho_grid": {
+      "num": 7,
+      "start": -4,
+      "stop": -1,
+      "type": "logspace"
+    }
+  },
+  "solver": {
+    "preference": "MOSEK",
+    "strict": false
+  }
+}

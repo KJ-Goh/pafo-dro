@@ -1,0 +1,73 @@
+{
+  "dataset": {
+    "attack": {
+      "boundary_label_flip_fraction": 0.1,
+      "gaussian_noise_std": 0.5,
+      "mode": "gaussian_boundary_label_flip",
+      "random_label_flip_fraction": 0.1,
+      "seed": 2
+    },
+    "local_path": "data/letter+recognition/letter-recognition.data",
+    "name": "letter_ij",
+    "negative_letter": "J",
+    "official_train_rows": 16000,
+    "positive_letter": "I",
+    "seed": 2
+  },
+  "experiment": {
+    "name": "logistic_letter_ij_seed2",
+    "output_dir": "results/seed_sweeps/logistic_letter_ij/seed_2",
+    "results_file": "results.csv",
+    "seed": 2
+  },
+  "hyperparameters": {
+    "K_inner": 4,
+    "batch_cap_init": 128,
+    "bootstrap_batch": 32,
+    "bootstrap_outer_iters": 1,
+    "bootstrap_strategy": "class_balanced_hard",
+    "candidate_batch_sizes": [
+      32,
+      64,
+      128
+    ],
+    "coreset_ratio": 0.15,
+    "eta0": 0.05,
+    "final_polish_batch": 1024,
+    "final_polish_eta0": 0.01,
+    "final_polish_steps": 40,
+    "inner_batch_size": 128,
+    "logit_score_mode": "hybrid",
+    "max_active_ratio": 0.5,
+    "max_batch_absolute": 128,
+    "p2l_add_batch": 512,
+    "ray_polish": true,
+    "stop_quantile": 0.995,
+    "tau": 0.001,
+    "trust_eta_high": 0.75,
+    "trust_eta_low": 0.25,
+    "trust_grow": 1.5,
+    "trust_shrink": 0.5,
+    "warm_start_lr": 0.25,
+    "warm_start_mode": "standard_logistic",
+    "warm_start_steps": 250
+  },
+  "methods": [
+    "dualcore_cvxpy",
+    "pafo"
+  ],
+  "model": {
+    "kappa": 0.5,
+    "name": "logistic",
+    "rho_grid": {
+      "num": 7,
+      "start": -4,
+      "stop": -1,
+      "type": "logspace"
+    }
+  },
+  "solver": {
+    "preference": "MOSEK",
+    "strict": false
+  }
+}

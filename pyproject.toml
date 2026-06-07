@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pafo-dro"
+version = "0.1.0"
+description = "Faithful PAFO-DRO experiment framework wrapping validated comparison scripts."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy",
+  "pandas",
+  "scipy",
+  "scikit-learn",
+  "matplotlib",
+  "pyyaml",
+  "cvxpy>=1.4",
+  "tensorflow",
+  "Mosek"
+]
+
+
+[tool.setuptools.packages.find]
+where = ["."]

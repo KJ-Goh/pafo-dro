@@ -1,0 +1,5 @@
+experiments:
+  - configs/eps_superconductivity.yaml
+  - configs/logistic_letter_ij.yaml
+  - configs/svm_mnist.yaml
+  - configs/huber_appliances_energy.yaml

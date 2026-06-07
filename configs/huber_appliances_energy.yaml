@@ -1,0 +1,70 @@
+experiment:
+  name: huber_appliances_energy_preferent_pafo
+  seed: 0
+  output_dir: results/huber_appliances_energy_preferent_pafo
+  results_file: results.csv
+
+dataset:
+  name: appliances_energy
+  local_path: data/energydata_complete.csv
+  test_size: 0.2
+  attack:
+    mode: gaussian_huber_boundary_target
+    gaussian_feature_std: 0.25
+    random_target_fraction: 0.0
+    random_target_std: 1.0
+    huber_boundary_fraction: 0.10
+    leverage_fraction: 0.0
+    leverage_attack_strength: 1.0
+    outlier_fraction: 0.0
+    seed: 123
+
+model:
+  name: huber_regression
+  delta: 1.0
+  l2: 1.0e-8
+  rho_grid: {type: logspace, start: -4, stop: -1, num: 7}
+
+solver:
+  preference: MOSEK
+  strict: false
+
+methods: [full_cvxpy, dualcore_cvxpy, p2l_cvxpy, pafo]
+
+hyperparameters:
+  coreset_ratio: 0.15
+  tau_score: 0.12
+  score_mode: huber_loss
+
+  pafo_variant: selected_prefix_preferent
+  stop_rule: max
+
+  p2l_add_batch: 1024
+  K_inner: 20
+  step_scale: 0.001
+  inner_batch_size: 2048
+  final_polish_mode: adam
+  final_polish_steps: 100
+  final_polish_batch: 2048
+  final_polish_step_scale: 0.03
+  final_adam_lr: 0.001
+  final_adam_lr_decay: 0.0
+  final_lbfgs_maxiter: 50
+  final_lbfgs_ftol: 1.0e-9
+  final_lbfgs_gtol: 1.0e-6
+
+  warm_start_mode: zero
+
+  pafo_tau_floor: 1.0e-12
+  batch_cap_init: 512
+  max_batch_absolute: 2048
+  max_batch_fraction_of_T: 1.0
+  bootstrap_outer_iters: 1
+  bootstrap_batch: 32
+  bootstrap_min_T: 32
+  bootstrap_strategy: top_prefix
+
+  trust_eta_low: 0.25
+  trust_eta_high: 0.75
+  trust_shrink: 0.5
+  trust_grow: 1.5

@@ -1,0 +1,537 @@
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from pafo_dro.datasets import DatasetBundle, load_dataset
+from pafo_dro.kernels import load_kernel
+
+
+def _stats_value(stats: object, *names: str, default: Any = 0.0) -> Any:
+    for name in names:
+        if hasattr(stats, name):
+            return getattr(stats, name)
+    return default
+
+
+def _common_row(model: str, method: str, rho: float, data: DatasetBundle, stats: object) -> dict[str, Any]:
+    batch_sizes = _stats_value(stats, "batch_sizes", default=[])
+    trust_ratios = _stats_value(stats, "trust_ratios", default=[])
+    construct_time = float(_stats_value(stats, "construct_time", default=0.0))
+    if method == "dualcore_cvxpy" and construct_time <= 0.0:
+        construct_time = float(_stats_value(stats, "score_time", default=0.0))
+    anchor_time = float(_stats_value(stats, "anchor_time", default=0.0))
+    anchor_solve_time = float(_stats_value(stats, "anchor_solve_time", default=anchor_time))
+    layer_time = float(_stats_value(stats, "layer_time", default=0.0))
+    solve_time = float(_stats_value(stats, "solve_time", default=0.0))
+    total_time = float(_stats_value(stats, "total_time", default=0.0))
+    dualcore_overhead = 0.0
+    if method == "dualcore_cvxpy":
+        dualcore_overhead = max(0.0, total_time - construct_time - solve_time)
+    return {
+        "dataset": data.name,
+        "task": data.task,
+        "model": model,
+        "method": method,
+        "rho": float(rho),
+        "N_train": data.n_train,
+        "N_test": data.n_test,
+        "d": data.d,
+        "time_total": total_time,
+        "time_construct": construct_time,
+        "time_anchor": anchor_time,
+        "time_layer": layer_time,
+        "time_solve": solve_time,
+        "time_coreset_construct": construct_time if method == "dualcore_cvxpy" else 0.0,
+        "time_coreset_anchor": anchor_time if method == "dualcore_cvxpy" else 0.0,
+        "time_coreset_anchor_solve": anchor_solve_time if method == "dualcore_cvxpy" else 0.0,
+        "time_coreset_layer": layer_time if method == "dualcore_cvxpy" else 0.0,
+        "time_weighted_solve": solve_time if method == "dualcore_cvxpy" else 0.0,
+        "time_dualcore_overhead": dualcore_overhead,
+        "time_score": float(_stats_value(stats, "score_time", "slack_time", default=0.0)),
+        "time_select": float(_stats_value(stats, "select_time", default=0.0)),
+        "time_polish": float(_stats_value(stats, "polish_time", default=0.0)),
+        "time_ray": float(_stats_value(stats, "ray_time", default=0.0)),
+        "solver": str(_stats_value(stats, "solver", "used_solver", default="")),
+        "cvxpy_status": str(_stats_value(stats, "cvxpy_status", default="")),
+        "outer_iters": int(_stats_value(stats, "outer_iters", default=0)),
+        "solve_calls": int(_stats_value(stats, "solve_calls", default=0)),
+        "avg_batch": float(np.mean(batch_sizes)) if batch_sizes else float(_stats_value(stats, "avg_batch", default=0.0)),
+        "median_trust_ratio": float(np.median(trust_ratios)) if trust_ratios else float(_stats_value(stats, "median_trust_ratio", default=np.nan)),
+        "background_size": int(_stats_value(stats, "background_size", default=0)),
+        "background_overlap": int(_stats_value(stats, "background_overlap", default=0)),
+        "background_only_size": int(_stats_value(stats, "background_only_size", default=0)),
+        "effective_size": int(_stats_value(stats, "effective_size", default=0)),
+        "effective_ratio": float(_stats_value(stats, "effective_ratio", default=0.0)),
+    }
+
+
+def _hyperparameters_for_rho(cfg: dict[str, Any], rho: float) -> dict[str, Any]:
+    hp = dict(cfg.get("hyperparameters", {}))
+    for key, override in cfg.get("rho_hyperparameters", {}).items():
+        try:
+            key_rho = float(key)
+        except (TypeError, ValueError):
+            continue
+        if math.isclose(key_rho, float(rho), rel_tol=1e-9, abs_tol=1e-12):
+            hp.update(override or {})
+            break
+    return hp
+
+
+def _scale_grid(value: Any) -> list[float]:
+    if value is None:
+        return [1.0]
+    if isinstance(value, dict):
+        kind = value.get("type", "linspace")
+        start = float(value.get("start", 1.0))
+        stop = float(value.get("stop", 1.0))
+        num = int(value.get("num", 1))
+        if num <= 0:
+            raise ValueError("margin_scale_grid.num must be positive.")
+        if kind == "linspace":
+            return [float(x) for x in np.linspace(start, stop, num)]
+        if kind == "logspace":
+            return [float(x) for x in np.logspace(start, stop, num)]
+        raise ValueError(f"Unsupported margin_scale_grid type: {kind}")
+    return [float(x) for x in value]
+
+
+def _is_selected_prefix_preferent(hp: dict[str, Any]) -> bool:
+    return str(hp.get("pafo_variant", "")).lower() == "selected_prefix_preferent"
+
+
+def _validate_empty_legacy_field(hp: dict[str, Any], name: str) -> None:
+    if name not in hp:
+        return
+    value = hp.get(name)
+    if value not in (None, [], (), "", 0, 0.0, False):
+        raise ValueError(f"{name} is deprecated for selected_prefix_preferent PAFO.")
+
+
+def _validate_selected_prefix_preferent(hp: dict[str, Any]) -> None:
+    if not _is_selected_prefix_preferent(hp):
+        return
+    if str(hp.get("stop_rule", "max")).lower() != "max":
+        raise ValueError("selected_prefix_preferent PAFO requires stop_rule: max.")
+    for name in ("candidate_batch_sizes", "monitor_top_q", "perturbation_target", "pafo_perturbation_target"):
+        _validate_empty_legacy_field(hp, name)
+    if str(hp.get("bootstrap_strategy", "top_prefix")).lower() != "top_prefix":
+        raise ValueError("selected_prefix_preferent PAFO requires top-prefix bootstrap.")
+    if str(hp.get("warm_start_mode", "zero")).lower() not in ("zero", "fixed", "none"):
+        raise ValueError("selected_prefix_preferent PAFO requires zero/fixed initialization.")
+    if bool(hp.get("use_background_set", False)):
+        raise ValueError("selected_prefix_preferent PAFO cannot use background sets.")
+    if int(hp.get("background_size", 0) or 0) != 0:
+        raise ValueError("selected_prefix_preferent PAFO requires background_size == 0.")
+    if float(hp.get("representative_batch_fraction", 0.0) or 0.0) != 0.0:
+        raise ValueError("selected_prefix_preferent PAFO requires representative_batch_fraction == 0.")
+    if bool(hp.get("restore_prepolish_if_worse", False)):
+        raise ValueError("selected_prefix_preferent PAFO cannot use validation-based restore.")
+    if int(hp.get("prepolish_validation_size", 0) or 0) != 0:
+        raise ValueError("selected_prefix_preferent PAFO cannot use pre-polish validation samples.")
+
+
+@dataclass
+class BaseModelAdapter:
+    key: str
+    task: str
+    module: Any
+
+    @classmethod
+    def create(cls, key: str) -> "BaseModelAdapter":
+        model_cls = {
+            "svm": SVMAdapter,
+            "logistic": LogisticAdapter,
+            "eps_regression": EpsilonRegressionAdapter,
+            "huber_regression": HuberRegressionAdapter,
+        }[key]
+        model = model_cls(key=key, task=model_cls.task_name, module=load_kernel(key))
+        if key == "eps_regression":
+            model.dualcore_kind = "dualcore_epsilon_paper"
+        if key == "huber_regression":
+            model.dualcore_kind = "dualcore_huber_paper"
+        return model
+
+    def load_dataset(self, cfg: dict[str, Any]) -> DatasetBundle:
+        raise NotImplementedError
+
+    def run_method(self, method: str, data: DatasetBundle, rho: float, cfg: dict[str, Any]) -> dict[str, Any]:
+        raise NotImplementedError
+
+
+@dataclass
+class SVMAdapter(BaseModelAdapter):
+    task_name = "classification"
+
+    def load_dataset(self, cfg: dict[str, Any]) -> DatasetBundle:
+        return load_dataset(cfg)
+
+    def _row(self, method: str, rho: float, data: DatasetBundle, w, lam, obj, stats, support=None, kappa: float = 0.5) -> dict[str, Any]:
+        row = _common_row(self.key, method, rho, data, stats)
+        support_size = data.n_train if support is None else len(support)
+        row.update({
+            "objective": float(obj),
+            "train_objective": float(obj),
+            "T_size": int(support_size),
+            "T_ratio": float(support_size / data.n_train),
+            "C_size": int(support_size if method == "dualcore_cvxpy" else 0),
+            "C_ratio": float(support_size / data.n_train if method == "dualcore_cvxpy" else 0.0),
+            "w_norm": float(np.linalg.norm(w)),
+            "lambda": float(lam),
+            "test_acc": float(np.mean(self.module.predict_linear(data.X_test, w) == data.y_test)),
+            "test_err": float(np.mean(self.module.predict_linear(data.X_test, w) != data.y_test)),
+            "test_union": float(self.module.union_metric(data.X_test, data.y_test, w)),
+            "train_union": float(self.module.union_metric(data.X_train, data.y_train, w)),
+        })
+        return row
+
+    def run_method(self, method: str, data: DatasetBundle, rho: float, cfg: dict[str, Any]) -> dict[str, Any]:
+        kappa = cfg["model"].get("kappa", 0.5)
+        solver = cfg["solver"].get("preference", "MOSEK")
+        seed = cfg["experiment"].get("seed", 0)
+        hp = _hyperparameters_for_rho(cfg, rho)
+
+        if method == "full_cvxpy":
+            w, lam, obj, stats = self.module.solve_full_cvxpy(data.X_train, data.y_train, kappa, rho, solver_preference=solver)
+            return self._row(method, rho, data, w, lam, obj, stats, np.arange(data.n_train))
+
+        if method == "dualcore_cvxpy":
+            C, weights, construct_stats, info = self.module.make_paper_dualcore_svm_coreset(
+                data.X_train, data.y_train, kappa=kappa, rho=rho,
+                coreset_ratio=hp.get("coreset_ratio", 0.10), solver_preference=solver, seed=seed,
+            )
+            w, lam, _, solve_stats = self.module.solve_weighted_cvxpy(
+                data.X_train[C], data.y_train[C], weights, kappa=kappa, rho=rho, solver_preference=solver,
+            )
+            solve_stats.construct_time = construct_stats.construct_time
+            solve_stats.total_time += construct_stats.construct_time
+            solve_stats.anchor_time = info.get("anchor_solve_time", getattr(construct_stats, "anchor_time", 0.0))
+            solve_stats.layer_time = info.get("layer_time", getattr(construct_stats, "layer_time", 0.0))
+            obj = self.module.dro_objective_value(data.X_train, data.y_train, w, lam, kappa, rho)
+            return self._row(method, rho, data, w, lam, obj, solve_stats, C)
+
+        if method == "p2l_cvxpy":
+            p2l_max_add = hp.get("p2l_max_add") or data.n_train
+            w, lam, T, obj, stats = self.module.p2l_vanilla_cvxpy_rebuild_warmstart(
+                data.X_train, data.y_train, kappa=kappa, rho=rho,
+                tau=hp.get("tau", 1e-2), max_add=p2l_max_add,
+                add_batch=hp.get("p2l_add_batch", 512), solver_preference=solver,
+                stop_quantile=hp.get("stop_quantile", 0.995),
+            )
+            return self._row(method, rho, data, w, lam, obj, stats, T)
+
+        if method == "pafo":
+            _validate_selected_prefix_preferent(hp)
+            proj_max_add = hp.get("proj_max_add") or data.n_train
+            w, lam, T, obj, stats = self.module.p2l_projected_trust_region_batch_polished_T_only(
+                data.X_train, data.y_train, kappa=kappa, rho=rho, tau=hp.get("tau", 1e-2),
+                max_add=proj_max_add, seed=seed,
+                stop_quantile=hp.get("stop_quantile", 0.995),
+                add_batch=hp.get("pafo_add_batch", 10),
+                K_inner=hp.get("proj_K_inner", hp.get("K_inner", 30)),
+                eta0=hp.get("proj_eta0", hp.get("eta0", 0.25)),
+                recent_buffer=hp.get("proj_recent_buffer", 0),
+                inner_batch_size=hp.get("inner_batch_size", 512),
+                hard_step_prob=hp.get("hard_step_prob", 0.0),
+                do_polish=hp.get("do_polish", True),
+                polish_steps=hp.get("polish_steps", 3000),
+                polish_batch=hp.get("polish_batch", 512),
+                polish_eta0=hp.get("polish_eta0", 0.05),
+                candidate_batch_sizes=tuple(hp.get("candidate_batch_sizes", ())),
+                bootstrap_outer_iters=hp.get("bootstrap_outer_iters", 8),
+                bootstrap_batch=hp.get("bootstrap_batch", 8),
+                bootstrap_min_T=hp.get("bootstrap_min_T", 512),
+                batch_cap_init=hp.get("batch_cap_init", 16),
+                max_batch_absolute=hp.get("max_batch_absolute", 128),
+                max_batch_fraction_of_T=hp.get("max_batch_fraction_of_T", 0.25),
+                trust_eta_low=hp.get("trust_eta_low", 0.25),
+                trust_eta_high=hp.get("trust_eta_high", 0.75),
+                trust_shrink=hp.get("trust_shrink", 0.5),
+                trust_grow=hp.get("trust_grow", 1.5),
+                alpha_low_rho=hp.get("alpha_low_rho", 0.10),
+                alpha_mid_rho=hp.get("alpha_mid_rho", 0.15),
+                alpha_high_rho=hp.get("alpha_high_rho", 0.25),
+                rho_low_threshold=hp.get("rho_low_threshold", 1e-3),
+                rho_mid_threshold=hp.get("rho_mid_threshold", 1e-2),
+                pafo_tau_floor=hp.get("pafo_tau_floor", 1e-12),
+                eval_full_objective=True,
+            )
+            if hp.get("margin_calibration", False):
+                t0 = time.perf_counter()
+                best = (float("inf"), float("inf"), 1.0, w, lam, obj)
+                for scale in _scale_grid(hp.get("margin_scale_grid")):
+                    if scale <= 0:
+                        raise ValueError("margin_scale_grid values must be positive.")
+                    w_scaled = w * scale
+                    lam_scaled = lam * scale
+                    train_union = float(self.module.union_metric(data.X_train, data.y_train, w_scaled))
+                    scaled_obj = float(self.module.dro_objective_value(data.X_train, data.y_train, w_scaled, lam_scaled, kappa, rho))
+                    candidate = (train_union, scaled_obj, float(scale), w_scaled, lam_scaled, scaled_obj)
+                    if candidate[:3] < best[:3]:
+                        best = candidate
+                _, _, _, w, lam, obj = best
+                calibration_time = time.perf_counter() - t0
+                stats.total_time += calibration_time
+                stats.slack_time += calibration_time
+            return self._row(method, rho, data, w, lam, obj, stats, T)
+
+        raise ValueError(f"Unknown method for SVM: {method}")
+
+
+@dataclass
+class LogisticAdapter(BaseModelAdapter):
+    task_name = "classification"
+
+    def load_dataset(self, cfg: dict[str, Any]) -> DatasetBundle:
+        return load_dataset(cfg)
+
+    def _row(self, method: str, rho: float, data: DatasetBundle, w, lam, obj, stats, support=None, kappa: float = 0.5) -> dict[str, Any]:
+        support_size = data.n_train if support is None else len(support)
+        row = _common_row(self.key, method, rho, data, stats)
+        row.update({
+            "objective": float(obj),
+            "train_objective": float(obj),
+            "T_size": int(support_size),
+            "T_ratio": float(support_size / data.n_train),
+            "C_size": int(support_size if method == "dualcore_cvxpy" else 0),
+            "C_ratio": float(support_size / data.n_train if method == "dualcore_cvxpy" else 0.0),
+            "w_norm": float(np.linalg.norm(w)),
+            "lambda": float(lam),
+            "test_acc": float(self.module.accuracy(data.X_test, data.y_test, w)),
+            "test_logloss": float(self.module.standard_logloss(data.X_test, data.y_test, w)),
+            "test_err": float(self.module.margin_violation_fraction(data.X_test, data.y_test, w, threshold=0.0)),
+            "test_margin_lt1": float(self.module.margin_violation_fraction(data.X_test, data.y_test, w, threshold=1.0)),
+            "test_robust_branch_frac": float(self.module.robust_branch_fraction(data.X_test, data.y_test, w, lam, kappa)),
+        })
+        return row
+
+    def run_method(self, method: str, data: DatasetBundle, rho: float, cfg: dict[str, Any]) -> dict[str, Any]:
+        kappa = cfg["model"].get("kappa", 0.5)
+        solver = cfg["solver"].get("preference", "MOSEK")
+        seed = cfg["experiment"].get("seed", 0)
+        hp = _hyperparameters_for_rho(cfg, rho)
+        max_active_ratio = hp.get("max_active_ratio", 0.30)
+        max_add = hp.get("p2l_max_add", int(math.ceil(max_active_ratio * data.n_train)))
+
+        if method == "full_cvxpy":
+            w, lam, obj, stats = self.module.solve_full_cvxpy(data.X_train, data.y_train, kappa, rho, solver_preference=solver)
+            return self._row(method, rho, data, w, lam, obj, stats, np.arange(data.n_train), kappa)
+
+        if method == "dualcore_cvxpy":
+            C, weights, construct_stats, _ = self.module.make_paper_dualcore_logistic_coreset(
+                data.X_train, data.y_train, kappa, rho, hp.get("coreset_ratio", 0.10), solver_preference=solver, seed=seed,
+            )
+            w, lam, _, solve_stats = self.module.solve_weighted_cvxpy(
+                data.X_train[C], data.y_train[C], weights, kappa, rho, solver_preference=solver,
+            )
+            solve_stats.construct_time = construct_stats.construct_time
+            solve_stats.anchor_time = construct_stats.anchor_time
+            solve_stats.layer_time = construct_stats.layer_time
+            solve_stats.total_time += construct_stats.construct_time
+            obj = self.module.logistic_dro_objective(data.X_train, data.y_train, w, lam, kappa, rho)
+            return self._row(method, rho, data, w, lam, obj, solve_stats, C, kappa)
+
+        if method == "p2l_cvxpy":
+            w, lam, T, obj, stats = self.module.p2l_cvxpy_logistic(
+                data.X_train, data.y_train, kappa, rho,
+                tau=hp.get("tau", 1e-3), add_batch=hp.get("p2l_add_batch", 512),
+                max_add=max_add, max_active_ratio=max_active_ratio,
+                score_mode=hp.get("logit_score_mode", "branch_grad"),
+                stop_quantile=hp.get("stop_quantile", 0.995),
+                solver_preference=solver, seed=seed,
+            )
+            return self._row(method, rho, data, w, lam, obj, stats, T, kappa)
+
+        if method == "pafo":
+            _validate_selected_prefix_preferent(hp)
+            w, lam, T, obj, stats = self.module.p2l_projected_trust_region_logistic(
+                data.X_train, data.y_train, kappa, rho, seed=seed,
+                tau=hp.get("tau", 1e-3), stop_quantile=hp.get("stop_quantile", 0.995),
+                max_add=max_add, max_active_ratio=max_active_ratio,
+                score_mode=hp.get("logit_score_mode", "branch_grad"),
+                K_inner=hp.get("K_inner", 30), eta0=hp.get("eta0", 0.25),
+                inner_batch_size=hp.get("inner_batch_size", 512),
+                candidate_batch_sizes=tuple(hp.get("candidate_batch_sizes", ())),
+                batch_cap_init=hp.get("batch_cap_init", 512),
+                max_batch_absolute=hp.get("max_batch_absolute", 1024),
+                trust_eta_low=hp.get("trust_eta_low", 0.25),
+                trust_eta_high=hp.get("trust_eta_high", 0.75),
+                trust_shrink=hp.get("trust_shrink", 0.5),
+                trust_grow=hp.get("trust_grow", 1.5),
+                bootstrap_outer_iters=hp.get("bootstrap_outer_iters", 1),
+                bootstrap_batch=hp.get("bootstrap_batch", 512),
+                final_polish_steps=hp.get("final_polish_steps", 1000),
+                final_polish_batch=hp.get("final_polish_batch", 1024),
+                final_polish_eta0=hp.get("final_polish_eta0", 0.05),
+                ray_polish=hp.get("ray_polish", False),
+                ray_polish_alpha_max=hp.get("ray_polish_alpha_max", 100.0),
+                ray_polish_tol=hp.get("ray_polish_tol", 1e-4),
+                ray_polish_outer_iter=hp.get("ray_polish_outer_iter", 60),
+                ray_polish_inner_iter=hp.get("ray_polish_inner_iter", 50),
+                warm_start_mode=hp.get("warm_start_mode", "zero"),
+                warm_start_steps=hp.get("warm_start_steps", 250),
+                warm_start_lr=hp.get("warm_start_lr", 0.25),
+                bootstrap_strategy=hp.get("bootstrap_strategy", "top_prefix"),
+                perturbation_target=hp.get("perturbation_target", None),
+                pafo_alpha=hp.get("pafo_alpha", 0.10),
+                pafo_tau_floor=hp.get("pafo_tau_floor", 1e-12),
+                max_batch_fraction_of_T=hp.get("max_batch_fraction_of_T", 0.25),
+                selected_trust_eps=hp.get("selected_trust_eps", 1e-12),
+                stop_rule=hp.get("stop_rule", "max"),
+            )
+            return self._row(method, rho, data, w, lam, obj, stats, T, kappa)
+
+        raise ValueError(f"Unknown method for logistic: {method}")
+
+
+@dataclass
+class RegressionAdapter(BaseModelAdapter):
+    task_name = "regression"
+    dualcore_kind: str = ""
+    pafo_label: str = ""
+
+    def load_dataset(self, cfg: dict[str, Any]) -> DatasetBundle:
+        return load_dataset(cfg)
+
+    def _row(self, method: str, rho: float, data: DatasetBundle, beta, bias, obj, stats, support, eval_dict) -> dict[str, Any]:
+        support_size = data.n_train if support is None else len(support)
+        row = _common_row(self.key, method, rho, data, stats)
+        row.update({
+            "objective": float(obj),
+            "train_objective": float(obj),
+            "T_size": int(support_size),
+            "T_ratio": float(support_size / data.n_train),
+            "C_size": int(support_size if method == "dualcore_cvxpy" else 0),
+            "C_ratio": float(support_size / data.n_train if method == "dualcore_cvxpy" else 0.0),
+            "effective_size": int(_stats_value(stats, "effective_size", default=support_size) or support_size),
+            "effective_ratio": float(_stats_value(stats, "effective_ratio", default=support_size / data.n_train)),
+            "beta_norm": float(np.linalg.norm(beta)),
+            "test_rmse": float(eval_dict["rmse_test_std"]),
+            "test_rmse_orig": float(eval_dict["rmse_test_orig"]),
+            "test_mae": float(eval_dict["mae_test_std"]),
+            "test_mae_orig": float(eval_dict["mae_test_orig"]),
+            "test_r2": float(eval_dict["r2_test"]),
+            "test_tube_violation_frac": float(eval_dict.get("tube_violation_frac_test", np.nan)),
+            "test_tail_frac": float(eval_dict.get("tail_frac_test", np.nan)),
+        })
+        return row
+
+    def run_method(self, method: str, data: DatasetBundle, rho: float, cfg: dict[str, Any]) -> dict[str, Any]:
+        hp = _hyperparameters_for_rho(cfg, rho)
+        solver = cfg["solver"].get("preference", "MOSEK")
+        seed = cfg["experiment"].get("seed", 0)
+        delta = cfg["model"].get("delta", cfg["model"].get("epsilon", 1.0))
+        l2 = cfg["model"].get("l2", 1e-8)
+
+        if method == "full_cvxpy":
+            beta, bias, obj, stats = self.module.full_robust_regression_cvxpy(
+                data.X_train, data.y_train, rho, delta, l2=l2, solver_preference=solver,
+            )
+            ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
+            return self._row(method, rho, data, beta, bias, obj, stats, np.arange(data.n_train), ev)
+
+        if method == "dualcore_cvxpy":
+            beta, bias, C, weights, obj, stats = self.module.weighted_coreset_cvxpy_baseline(
+                data.X_train, data.y_train, rho=rho, delta=delta,
+                coreset_ratio=hp.get("coreset_ratio", 0.10),
+                coreset_kind=self.dualcore_kind,
+                seed=seed, l2=l2, solver_preference=solver, theta_anchor=None,
+            )
+            ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
+            return self._row(method, rho, data, beta, bias, obj, stats, C, ev)
+
+        if method == "p2l_cvxpy":
+            beta, bias, T, obj, stats = self.module.p2l_vanilla_cvxpy_score(
+                data.X_train, data.y_train, rho=rho, delta=delta,
+                tau_score=hp.get("tau_score", 1.0),
+                score_mode=hp.get("score_mode", "abs_residual"),
+                add_batch=hp.get("p2l_add_batch", 1024),
+                max_add=hp.get("max_add", data.n_train),
+                stop_quantile=hp.get("stop_quantile", 0.995),
+                l2=l2, solver_preference=solver,
+            )
+            ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
+            return self._row(method, rho, data, beta, bias, obj, stats, T, ev)
+
+        if method == "pafo":
+            _validate_selected_prefix_preferent(hp)
+            early_stop_every_default = None if self.key == "eps_regression" else 20
+            early_stop_patience_default = 0 if self.key == "eps_regression" else 2
+            beta, bias, T, obj, stats = self.module.p2l_gradient_trust_region_score(
+                data.X_train, data.y_train, rho=rho, delta=delta,
+                tau_score=hp.get("tau_score", 1.0),
+                score_mode=hp.get("score_mode", "abs_residual"),
+                stop_quantile=hp.get("stop_quantile", 0.995),
+                max_add=hp.get("max_add", data.n_train),
+                K_inner=hp.get("K_inner", 30),
+                l2=l2,
+                step_scale=hp.get("step_scale", 0.8),
+                inner_batch_size=hp.get("inner_batch_size", 4096),
+                final_polish_mode=hp.get("final_polish_mode", "rho_switch"),
+                polish_switch_rho=hp.get("polish_switch_rho", 1e-2),
+                final_polish_steps=hp.get("final_polish_steps", 1000),
+                final_polish_batch=hp.get("final_polish_batch", 2048),
+                final_polish_step_scale=hp.get("final_polish_step_scale", 0.05),
+                final_adam_lr=hp.get("final_adam_lr", 0.005),
+                final_adam_lr_decay=hp.get("final_adam_lr_decay", 0.0),
+                final_lbfgs_maxiter=hp.get("final_lbfgs_maxiter", 50),
+                final_lbfgs_ftol=hp.get("final_lbfgs_ftol", 1e-9),
+                final_lbfgs_gtol=hp.get("final_lbfgs_gtol", 1e-6),
+                final_polish_early_stop_every=hp.get("final_polish_early_stop_every", early_stop_every_default),
+                final_polish_early_stop_patience=hp.get("final_polish_early_stop_patience", early_stop_patience_default),
+                final_polish_early_stop_rel_tol=hp.get("final_polish_early_stop_rel_tol", 1e-4),
+                background_size=hp.get("background_size", 0),
+                background_batch=hp.get("background_batch", 0),
+                mixed_polish_omega=hp.get("mixed_polish_omega", 1.0),
+                use_background_set=hp.get("use_background_set", False),
+                representative_batch_fraction=hp.get("representative_batch_fraction", 0.0),
+                warm_start_mode=hp.get("warm_start_mode", "zero"),
+                restore_prepolish_if_worse=hp.get("restore_prepolish_if_worse", False),
+                prepolish_validation_size=hp.get("prepolish_validation_size", 0),
+                prepolish_validation_metric=hp.get("prepolish_validation_metric", "rmse"),
+                hybrid_validation_size=hp.get("hybrid_validation_size", 2048),
+                hybrid_validation_metric=hp.get("hybrid_validation_metric", "huber" if self.key == "huber_regression" else "epsilon"),
+                candidate_batch_sizes=tuple(hp.get("candidate_batch_sizes", ())),
+                batch_cap_init=hp.get("batch_cap_init", 512),
+                max_batch_absolute=hp.get("max_batch_absolute", 2048),
+                max_batch_fraction_of_T=hp.get("max_batch_fraction_of_T", 1.0),
+                bootstrap_outer_iters=hp.get("bootstrap_outer_iters", 1),
+                bootstrap_batch=hp.get("bootstrap_batch", 512),
+                bootstrap_min_T=hp.get("bootstrap_min_T", 512),
+                monitor_top_q=hp.get("monitor_top_q", 0),
+                trust_eta_low=hp.get("trust_eta_low", 0.25),
+                trust_eta_high=hp.get("trust_eta_high", 0.75),
+                trust_shrink=hp.get("trust_shrink", 0.5),
+                trust_grow=hp.get("trust_grow", 1.5),
+                alpha_low_rho=hp.get("alpha_low_rho", 0.10),
+                alpha_mid_rho=hp.get("alpha_mid_rho", 0.15),
+                alpha_high_rho=hp.get("alpha_high_rho", 0.25),
+                rho_low_threshold=hp.get("rho_low_threshold", 1e-3),
+                rho_mid_threshold=hp.get("rho_mid_threshold", 1e-2),
+                pafo_perturbation_target=hp.get("pafo_perturbation_target", None),
+                pafo_tau_floor=hp.get("pafo_tau_floor", 1e-12),
+                debug_print=hp.get("debug_print", False),
+            )
+            ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
+            return self._row(method, rho, data, beta, bias, obj, stats, T, ev)
+
+        raise ValueError(f"Unknown method for {self.key}: {method}")
+
+
+class EpsilonRegressionAdapter(RegressionAdapter):
+    task_name = "regression"
+    dualcore_kind = "dualcore_epsilon_paper"
+
+
+class HuberRegressionAdapter(RegressionAdapter):
+    task_name = "regression"
+    dualcore_kind = "dualcore_huber_paper"
+
+
+def get_model(model_key: str) -> BaseModelAdapter:
+    return BaseModelAdapter.create(model_key)

@@ -1,0 +1,23 @@
+{
+  "configs": [
+    "configs/svm_mnist.yaml",
+    "configs/logistic_letter_ij.yaml",
+    "configs/eps_superconductivity.yaml",
+    "configs/huber_appliances_energy.yaml"
+  ],
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "methods": [
+    "dualcore_cvxpy",
+    "pafo"
+  ],
+  "rho_override": null,
+  "raw_results": "results/seed_sweeps/raw_results.csv",
+  "summary_mean_std": "results/seed_sweeps/summary_mean_std.csv",
+  "paired_pafo_vs_dualcore": "results/seed_sweeps/paired_pafo_vs_dualcore.csv"
+}
