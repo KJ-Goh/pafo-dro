@@ -256,17 +256,17 @@ def plot_workflow() -> None:
     fig, ax = plt.subplots(figsize=(9.2, 3.3))
     ax.axis("off")
     dual = ["Uniform\nanchor solve", "Query scores\n/layer sampling", "Weighted\ncoreset C", "CVXPy solve\non C"]
-    pafo = ["Warm start", "Active score\ncomputation", "Online active-\nset growth", "First-order\nupdates", "Lightweight\npolish"]
+    pafo = ["Warm start", "Active score\ncomputation", "Online active-\nset growth", "First-order\nupdates"]
     for i, text in enumerate(dual):
         x = 0.05 + i * 0.22
         draw_box(ax, (x, 0.62), 0.15, 0.18, text, "#eef5ff")
         if i < len(dual) - 1:
             arrow(ax, (x + 0.15, 0.71), (x + 0.22, 0.71))
     for i, text in enumerate(pafo):
-        x = 0.03 + i * 0.19
-        draw_box(ax, (x, 0.22), 0.14, 0.18, text, "#eff8ef")
+        x = 0.05 + i * 0.22
+        draw_box(ax, (x, 0.22), 0.15, 0.18, text, "#eff8ef")
         if i < len(pafo) - 1:
-            arrow(ax, (x + 0.14, 0.31), (x + 0.19, 0.31))
+            arrow(ax, (x + 0.15, 0.31), (x + 0.22, 0.31))
     ax.text(0.01, 0.86, "DUALCORE+CVXPy", fontsize=10, weight="bold")
     ax.text(0.01, 0.46, "PAFO", fontsize=10, weight="bold")
     ax.set_xlim(0, 1)

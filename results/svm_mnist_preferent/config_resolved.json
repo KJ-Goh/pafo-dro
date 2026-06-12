@@ -33,7 +33,7 @@
     "pafo_variant": "selected_prefix_preferent",
     "polish_batch": 512,
     "polish_eta0": 0.05,
-    "polish_steps": 100,
+    "polish_steps": 0,
     "proj_K_inner": 10,
     "proj_eta0": 0.25,
     "stop_rule": "max",

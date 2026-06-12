@@ -38,9 +38,9 @@ hyperparameters:
   pafo_variant: selected_prefix_preferent
   stop_rule: max
 
-  K_inner: 4
-  eta0: 0.045
-  inner_batch_size: 256
+  K_inner: 120
+  eta0: 0.15
+  inner_batch_size: 192
 
   pafo_alpha: 0.05
   pafo_tau_floor: 1.0e-12
@@ -53,10 +53,10 @@ hyperparameters:
   trust_grow: 1.5
 
   bootstrap_outer_iters: 1
-  bootstrap_batch: 90
+  bootstrap_batch: 60
   bootstrap_strategy: top_prefix
 
-  final_polish_steps: 400
+  final_polish_steps: 0
   final_polish_batch: 1024
   final_polish_eta0: 0.03
   warm_start_mode: zero

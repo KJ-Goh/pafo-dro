@@ -23,7 +23,7 @@
     "seed": 4
   },
   "hyperparameters": {
-    "K_inner": 10,
+    "K_inner": 160,
     "batch_cap_init": 512,
     "bootstrap_batch": 512,
     "bootstrap_min_T": 512,
@@ -38,7 +38,7 @@
     "final_polish_batch": 2048,
     "final_polish_mode": "adam",
     "final_polish_step_scale": 0.05,
-    "final_polish_steps": 1200,
+    "final_polish_steps": 0,
     "inner_batch_size": 4096,
     "max_batch_absolute": 2048,
     "max_batch_fraction_of_T": 1.0,
