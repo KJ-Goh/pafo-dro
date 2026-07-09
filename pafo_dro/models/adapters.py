@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -195,6 +195,21 @@ def _finalize_mro_stats(stats: mro.MROStats, cluster: mro.MROClusterResult, k_ra
     stats.mro_ek_regime = str(cert_fields.get("mro_ek_regime", ""))
 
 
+def _mro_cache_key(data: DatasetBundle, representation: str, k: int, hp: dict[str, Any], cfg: dict[str, Any]) -> tuple[Any, ...]:
+    nested = hp.get("mro", {}) or {}
+    return (
+        data.name,
+        data.n_train,
+        data.d,
+        representation,
+        int(k),
+        int(cfg["experiment"].get("seed", 0)),
+        bool(nested.get("deterministic_kmeans", True)),
+        bool(nested.get("exact_if_full", True)),
+        int(nested.get("kmeans_n_init", 10)),
+    )
+
+
 def _validate_empty_legacy_field(hp: dict[str, Any], name: str) -> None:
     if name not in hp:
         return
@@ -231,6 +246,20 @@ class BaseModelAdapter:
     key: str
     task: str
     module: Any
+    _mro_cluster_cache: dict[tuple[Any, ...], mro.MROClusterResult] = field(default_factory=dict)
+
+    def _cached_mro_cluster(self, data: DatasetBundle, representation_matrix: np.ndarray, representation: str, k: int, hp: dict[str, Any], cfg: dict[str, Any]) -> mro.MROClusterResult:
+        key = _mro_cache_key(data, representation, k, hp, cfg)
+        if key in self._mro_cluster_cache:
+            return self._mro_cluster_cache[key]
+        cluster = mro.mro_cluster_data(
+            representation_matrix,
+            k,
+            representation=representation,
+            **_mro_cluster_kwargs(cfg, hp),
+        )
+        self._mro_cluster_cache[key] = cluster
+        return cluster
 
     @classmethod
     def create(cls, key: str) -> "BaseModelAdapter":
@@ -386,9 +415,7 @@ class SVMAdapter(BaseModelAdapter):
         if _is_mro_method(method):
             k, k_ratio = _mro_k_from_config(data, hp)
             A = mro.signed_feature_representation(data.X_train, data.y_train)
-            cluster = mro.mro_cluster_data(
-                A, k, representation="signed_features", **_mro_cluster_kwargs(cfg, hp)
-            )
+            cluster = self._cached_mro_cluster(data, A, "signed_features", k, hp, cfg)
             _, _, cert_fields = mro.maybe_compute_certificate(cfg, cluster, A)
             w, lam, clustered_obj, solve_time, used_solver, status = mro.solve_mro_svm_cvxpy(
                 cluster.centers, cluster.weights, rho, kappa, solver_preference=solver,
@@ -520,9 +547,7 @@ class LogisticAdapter(BaseModelAdapter):
         if _is_mro_method(method):
             k, k_ratio = _mro_k_from_config(data, hp)
             A = mro.signed_feature_representation(data.X_train, data.y_train)
-            cluster = mro.mro_cluster_data(
-                A, k, representation="signed_features", **_mro_cluster_kwargs(cfg, hp)
-            )
+            cluster = self._cached_mro_cluster(data, A, "signed_features", k, hp, cfg)
             _, _, cert_fields = mro.maybe_compute_certificate(cfg, cluster, A)
             w, lam, clustered_obj, solve_time, used_solver, status = mro.solve_mro_logistic_cvxpy(
                 cluster.centers, cluster.weights, rho, kappa, solver_preference=solver,
@@ -682,9 +707,7 @@ class RegressionAdapter(BaseModelAdapter):
         if _is_mro_method(method):
             k, k_ratio = _mro_k_from_config(data, hp)
             Z = mro.joint_xy_representation(data.X_train, data.y_train)
-            cluster = mro.mro_cluster_data(
-                Z, k, representation="joint_xy", **_mro_cluster_kwargs(cfg, hp)
-            )
+            cluster = self._cached_mro_cluster(data, Z, "joint_xy", k, hp, cfg)
             _, _, cert_fields = mro.maybe_compute_certificate(cfg, cluster, Z)
             Xbar = cluster.centers[:, :-1]
             ybar = cluster.centers[:, -1]

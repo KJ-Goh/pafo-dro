@@ -42,14 +42,14 @@ hyperparameters:
     deterministic_kmeans: true
     exact_if_full: true
     include_clustering_time_in_total: true
-  tau_score: 0.12
+  tau_score: 0.04
   score_mode: huber_loss
 
   pafo_variant: selected_prefix_preferent
   pafo_batching: residual_budget
   residual_budget:
-    target_residual_fraction: 0.30
-    min_shock_fraction: 0.14
+    target_residual_fraction: 0.24
+    min_shock_fraction: 0.18
     allow_uncertified_growth: false
     min_batch_if_certified: 1
     max_batch_absolute: null
@@ -66,7 +66,7 @@ hyperparameters:
 
   p2l_add_batch: 1024
   K_inner: 200
-  step_scale: 0.05
+  step_scale: 0.6
   inner_batch_size: 0
   final_polish_mode: adam
   final_polish_steps: 0

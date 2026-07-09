@@ -39,7 +39,7 @@ hyperparameters:
     deterministic_kmeans: true
     exact_if_full: true
     include_clustering_time_in_total: true
-  tau: 0.65
+  tau: 0.70
   max_active_ratio: 1.0
   p2l_add_batch: 512
   logit_score_mode: slack
@@ -64,7 +64,7 @@ hyperparameters:
   stop_rule: max
 
   K_inner: 120
-  eta0: 0.60
+  eta0: 0.70
   inner_batch_size: 384
 
   pafo_alpha: 0.05
@@ -78,7 +78,7 @@ hyperparameters:
   trust_grow: 1.5
 
   bootstrap_outer_iters: 1
-  bootstrap_batch: 320
+  bootstrap_batch: 360
   bootstrap_strategy: top_prefix
 
   final_polish_steps: 0
