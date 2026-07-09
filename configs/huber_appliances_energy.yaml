@@ -29,10 +29,19 @@ solver:
   preference: MOSEK
   strict: false
 
-methods: [full_cvxpy, dualcore_cvxpy, p2l_cvxpy, pafo]
+methods: [full_cvxpy, dualcore_cvxpy, p2l_cvxpy, MRO-CVX-same-rho, pafo]
 
 hyperparameters:
   coreset_ratio: 0.15
+  mro:
+    selected_main_ratio: 0.15
+    k_ratios: [0.01, 0.025, 0.05, 0.10, 0.15, 0.25, 0.50]
+    include_k_full_sanity: true
+    use_adjusted_rho: false
+    kmeans_n_init: 10
+    deterministic_kmeans: true
+    exact_if_full: true
+    include_clustering_time_in_total: true
   tau_score: 0.12
   score_mode: huber_loss
 

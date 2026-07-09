@@ -31,6 +31,11 @@ RESULT_COLUMNS = [
     "test_rmse", "test_rmse_orig", "test_mae", "test_mae_orig", "test_r2",
     "test_tube_violation_frac", "train_zero_slack_frac", "test_zero_slack_frac",
     "test_tail_frac",
+    "mro_k", "mro_k_ratio", "mro_representation", "mro_inertia", "mro_distortion",
+    "mro_eta_p", "mro_eta_root", "mro_cluster_time", "mro_solve_time",
+    "mro_objective_clustered", "mro_objective_full_train",
+    "mro_epsilon_base_ek", "mro_epsilon_cert", "mro_rho_cert",
+    "mro_certificate_status", "mro_constants_provenance", "mro_ek_regime",
 ]
 
 

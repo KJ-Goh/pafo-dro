@@ -1,0 +1,22 @@
+certificate:
+  enabled: true
+  type: mro_ek
+  beta: 0.05
+  p: 1.0
+  radius_parameterization: epsilon
+  strict_theorem_mode: true
+
+  ek_radius:
+    c1: null
+    c2: null
+    large_radius_tail_exponent: 2.0
+    constants_theorem_valid: false
+    theorem_reference: "Esfahani-Kuhn / Fournier-Guillin style Wasserstein empirical-measure concentration"
+    constants_provenance: "TODO: derive constants under the exact normalized-support/tail assumptions used in the experiment."
+
+  outputs:
+    compute_radius_only_certificate: true
+    posthoc_on_existing_mro_model: true
+    train_at_certified_radius: true
+
+  fail_if_constants_missing: true

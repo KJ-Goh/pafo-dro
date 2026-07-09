@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from pafo_dro.baselines import mro
 from pafo_dro.datasets import DatasetBundle, load_dataset
 from pafo_dro.kernels import load_kernel
 
@@ -126,6 +127,72 @@ def _residual_budget_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
 
 def _is_selected_prefix_preferent(hp: dict[str, Any]) -> bool:
     return str(hp.get("pafo_variant", "")).lower() == "selected_prefix_preferent"
+
+
+def _is_mro_method(method: str) -> bool:
+    return str(method).lower().replace("_", "-") in {"mro-cvxpy", "mro-cvx-same-rho"}
+
+
+def _mro_k_from_config(data: DatasetBundle, hp: dict[str, Any]) -> tuple[int, float]:
+    nested = hp.get("mro", {}) or {}
+    ratio = float(hp.get("mro_selected_main_ratio", nested.get("selected_main_ratio", 0.15)))
+    if "mro_k" in hp:
+        k = int(hp["mro_k"])
+        ratio = float(k / data.n_train)
+    else:
+        k = mro.compute_k_from_ratio(data.n_train, ratio)
+    return int(k), float(ratio)
+
+
+def _mro_cluster_kwargs(cfg: dict[str, Any], hp: dict[str, Any]) -> dict[str, Any]:
+    nested = hp.get("mro", {}) or {}
+    return {
+        "seed": int(cfg["experiment"].get("seed", 0)),
+        "deterministic": bool(nested.get("deterministic_kmeans", True)),
+        "exact_if_full": bool(nested.get("exact_if_full", True)),
+        "n_init": int(nested.get("kmeans_n_init", 10)),
+    }
+
+
+def _apply_mro_stats(row: dict[str, Any], stats: mro.MROStats) -> None:
+    row.update({
+        "mro_k": int(stats.mro_k),
+        "mro_k_ratio": float(stats.mro_k_ratio),
+        "mro_representation": stats.mro_representation,
+        "mro_inertia": float(stats.inertia),
+        "mro_distortion": float(stats.distortion),
+        "mro_eta_p": float(stats.eta_p),
+        "mro_eta_root": float(stats.eta_root),
+        "mro_cluster_time": float(stats.construct_time),
+        "mro_solve_time": float(stats.solve_time),
+        "mro_epsilon_base_ek": float(stats.epsilon_base_ek),
+        "mro_epsilon_cert": float(stats.epsilon_mro_cert),
+        "mro_rho_cert": float(stats.rho_mro_cert),
+        "mro_certificate_status": stats.mro_certificate_status,
+        "mro_constants_provenance": stats.mro_constants_provenance,
+        "mro_ek_regime": stats.mro_ek_regime,
+    })
+
+
+def _finalize_mro_stats(stats: mro.MROStats, cluster: mro.MROClusterResult, k_ratio: float, solve_time: float, solver: str, status: str, cert_fields: dict[str, Any]) -> None:
+    stats.construct_time = float(cluster.cluster_time)
+    stats.solve_time = float(solve_time)
+    stats.total_time = float(cluster.cluster_time + solve_time)
+    stats.solver = str(solver)
+    stats.cvxpy_status = str(status)
+    stats.inertia = float(cluster.inertia)
+    stats.distortion = float(cluster.distortion)
+    stats.mro_k = int(cluster.k)
+    stats.mro_k_ratio = float(cluster.k / cluster.n_original)
+    stats.mro_representation = str(cluster.representation)
+    stats.eta_p = float(cert_fields.get("eta_p", np.nan))
+    stats.eta_root = float(cert_fields.get("eta_root", np.nan))
+    stats.epsilon_base_ek = float(cert_fields.get("epsilon_base_ek", np.nan))
+    stats.epsilon_mro_cert = float(cert_fields.get("epsilon_mro_cert", np.nan))
+    stats.rho_mro_cert = float(cert_fields.get("rho_mro_cert", np.nan))
+    stats.mro_certificate_status = str(cert_fields.get("mro_certificate_status", ""))
+    stats.mro_constants_provenance = str(cert_fields.get("mro_constants_provenance", ""))
+    stats.mro_ek_regime = str(cert_fields.get("mro_ek_regime", ""))
 
 
 def _validate_empty_legacy_field(hp: dict[str, Any], name: str) -> None:
@@ -316,6 +383,25 @@ class SVMAdapter(BaseModelAdapter):
                 stats.slack_time += calibration_time
             return self._row(method, rho, data, w, lam, obj, stats, T)
 
+        if _is_mro_method(method):
+            k, k_ratio = _mro_k_from_config(data, hp)
+            A = mro.signed_feature_representation(data.X_train, data.y_train)
+            cluster = mro.mro_cluster_data(
+                A, k, representation="signed_features", **_mro_cluster_kwargs(cfg, hp)
+            )
+            _, _, cert_fields = mro.maybe_compute_certificate(cfg, cluster, A)
+            w, lam, clustered_obj, solve_time, used_solver, status = mro.solve_mro_svm_cvxpy(
+                cluster.centers, cluster.weights, rho, kappa, solver_preference=solver,
+            )
+            stats = mro.MROStats()
+            _finalize_mro_stats(stats, cluster, k_ratio, solve_time, used_solver, status, cert_fields)
+            full_obj = self.module.dro_objective_value(data.X_train, data.y_train, w, lam, kappa, rho)
+            row = self._row(method, rho, data, w, lam, full_obj, stats, np.arange(cluster.k), kappa)
+            row["mro_objective_clustered"] = float(clustered_obj)
+            row["mro_objective_full_train"] = float(full_obj)
+            _apply_mro_stats(row, stats)
+            return row
+
         raise ValueError(f"Unknown method for SVM: {method}")
 
 
@@ -430,6 +516,25 @@ class LogisticAdapter(BaseModelAdapter):
                 **_residual_budget_kwargs(hp),
             )
             return self._row(method, rho, data, w, lam, obj, stats, T, kappa)
+
+        if _is_mro_method(method):
+            k, k_ratio = _mro_k_from_config(data, hp)
+            A = mro.signed_feature_representation(data.X_train, data.y_train)
+            cluster = mro.mro_cluster_data(
+                A, k, representation="signed_features", **_mro_cluster_kwargs(cfg, hp)
+            )
+            _, _, cert_fields = mro.maybe_compute_certificate(cfg, cluster, A)
+            w, lam, clustered_obj, solve_time, used_solver, status = mro.solve_mro_logistic_cvxpy(
+                cluster.centers, cluster.weights, rho, kappa, solver_preference=solver,
+            )
+            stats = mro.MROStats()
+            _finalize_mro_stats(stats, cluster, k_ratio, solve_time, used_solver, status, cert_fields)
+            full_obj = self.module.logistic_dro_objective(data.X_train, data.y_train, w, lam, kappa, rho)
+            row = self._row(method, rho, data, w, lam, full_obj, stats, np.arange(cluster.k), kappa)
+            row["mro_objective_clustered"] = float(clustered_obj)
+            row["mro_objective_full_train"] = float(full_obj)
+            _apply_mro_stats(row, stats)
+            return row
 
         raise ValueError(f"Unknown method for logistic: {method}")
 
@@ -573,6 +678,33 @@ class RegressionAdapter(BaseModelAdapter):
             )
             ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
             return self._row(method, rho, data, beta, bias, obj, stats, T, ev)
+
+        if _is_mro_method(method):
+            k, k_ratio = _mro_k_from_config(data, hp)
+            Z = mro.joint_xy_representation(data.X_train, data.y_train)
+            cluster = mro.mro_cluster_data(
+                Z, k, representation="joint_xy", **_mro_cluster_kwargs(cfg, hp)
+            )
+            _, _, cert_fields = mro.maybe_compute_certificate(cfg, cluster, Z)
+            Xbar = cluster.centers[:, :-1]
+            ybar = cluster.centers[:, -1]
+            if self.key == "eps_regression":
+                beta, bias, clustered_obj, solve_time, used_solver, status = mro.solve_mro_epsilon_regression_cvxpy(
+                    Xbar, ybar, cluster.weights, rho, delta, solver_preference=solver, ridge_gamma=l2,
+                )
+            else:
+                beta, bias, clustered_obj, solve_time, used_solver, status = mro.solve_mro_huber_regression_cvxpy(
+                    Xbar, ybar, cluster.weights, rho, delta, solver_preference=solver, ridge_gamma=l2,
+                )
+            stats = mro.MROStats()
+            _finalize_mro_stats(stats, cluster, k_ratio, solve_time, used_solver, status, cert_fields)
+            full_obj = self.module.robust_linreg_objective(data.X_train, data.y_train, beta, bias, rho, delta, l2=l2)
+            ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
+            row = self._row(method, rho, data, beta, bias, full_obj, stats, np.arange(cluster.k), ev)
+            row["mro_objective_clustered"] = float(clustered_obj)
+            row["mro_objective_full_train"] = float(full_obj)
+            _apply_mro_stats(row, stats)
+            return row
 
         raise ValueError(f"Unknown method for {self.key}: {method}")
 
