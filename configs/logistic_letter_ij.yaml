@@ -36,6 +36,15 @@ hyperparameters:
   logit_score_mode: slack
 
   pafo_variant: selected_prefix_preferent
+  pafo_batching: adaptive_stationarity_shock
+  shock_fraction: 0.15
+  adaptive_c_sigma: 0.5
+  adaptive_s_min: 0.05
+  adaptive_s_max: 0.20
+  eta_grow: 1.0
+  J_min: 0
+  J_max: 10
+  residual_check_every: 5
   stop_rule: max
 
   K_inner: 120

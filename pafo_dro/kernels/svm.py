@@ -10,6 +10,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+from .gradient_shock import adaptive_shock_fraction, projected_gradient_residual, shock_batch_cap, stationarity_shock
+
 
 mnist = None
 
@@ -189,6 +191,14 @@ class TimerStats:
     select_time: float = 0.0
     outer_iters: int = 0
     solve_calls: int = 0
+    batch_sizes: list[int] = None
+    trust_ratios: list[float] = None
+
+    def __post_init__(self):
+        if self.batch_sizes is None:
+            self.batch_sizes = []
+        if self.trust_ratios is None:
+            self.trust_ratios = []
 
 
 def solve_full_cvxpy(
@@ -750,6 +760,27 @@ def dro_minibatch_subgrad(
     return gw, float(glam)
 
 
+def dro_per_sample_loss_subgradients(
+    Xb: np.ndarray,
+    yb: np.ndarray,
+    w: np.ndarray,
+    lam: float,
+    kappa: float,
+) -> np.ndarray:
+    active_a, active_b = dro_branches_batch(Xb, yb, w, lam, kappa)
+    gw = np.zeros_like(Xb, dtype=np.float64)
+    gw[active_a] = -yb[active_a, None] * Xb[active_a]
+    gw[active_b] = yb[active_b, None] * Xb[active_b]
+    glam = np.zeros(Xb.shape[0], dtype=np.float64)
+    glam[active_b] = -float(kappa)
+    return np.column_stack([gw, glam])
+
+
+def svm_project_theta(theta: np.ndarray, d: int) -> np.ndarray:
+    w, lam = soc_project(theta[:d], float(theta[d]))
+    return np.concatenate([w, np.array([lam], dtype=np.float64)])
+
+
 def projected_minibatch_step(
     w: np.ndarray,
     lam: float,
@@ -851,6 +882,19 @@ def p2l_projected_trust_region_batch_polished_T_only(
     max_batch_fraction_of_T: float = 0.25,
     monitor_top_q: int = 0,
     debug_print: bool = False,
+    pafo_batching: str = "objective_perturbation",
+    shock_fraction: float = 0.25,
+    shock_fraction_mode: str = "constant",
+    shock_fraction_min: float = 0.05,
+    shock_fraction_max: float = 1.0,
+    shock_residual_scale: float = 0.25,
+    adaptive_c_sigma: float = 0.5,
+    adaptive_s_min: float = 0.05,
+    adaptive_s_max: float = 0.5,
+    eta_grow: float = 1.0,
+    J_min: int = 0,
+    J_max: int | None = None,
+    residual_check_every: int = 5,
 
 
     eval_full_objective: bool = True,
@@ -948,6 +992,15 @@ def p2l_projected_trust_region_batch_polished_T_only(
     outer_iter = 0
     last_obj = None
     batch_cap = int(max(1, batch_cap_init))
+    batching_mode = str(pafo_batching or "").lower()
+    use_adaptive_stationarity_shock = batching_mode in ("adaptive_stationarity_shock", "adaptive_gradient_shock", "adaptive_shock")
+    use_gradient_shock = use_adaptive_stationarity_shock or batching_mode in ("gradient_shock", "stationarity_shock", "gradient_perturbation")
+    shock_values: list[float] = []
+    shock_fractions: list[float] = []
+    residual_values: list[float] = []
+    inner_steps_used: list[int] = []
+    gate_failures = 0
+    adaptive_trace: list[dict[str, float | int | bool | str]] = []
 
     cached_sl: np.ndarray | None = None
     cached_stop_score: float = float("inf")
@@ -1075,11 +1128,69 @@ def p2l_projected_trust_region_batch_polished_T_only(
         T_idx = np.array(T, dtype=int)
         return objective_on_indices(T_idx, w, lam)
 
+    G_l = float(np.sqrt(1.0 + float(kappa) ** 2))
+
+    def scheduled_shock_fraction(residual: float | None = None) -> float:
+        if use_adaptive_stationarity_shock and residual is not None and np.isfinite(residual):
+            return adaptive_shock_fraction(residual, G_l, adaptive_c_sigma, adaptive_s_min, adaptive_s_max)
+        mode = str(shock_fraction_mode or "constant").lower()
+        if mode in ("adaptive", "residual", "residual_adaptive") and residual is not None and np.isfinite(residual):
+            raw = float(shock_residual_scale) * float(residual) / max(G_l, 1e-12)
+            return float(np.clip(raw, float(shock_fraction_min), float(shock_fraction_max)))
+        return float(np.clip(float(shock_fraction), 1e-12, 1.999999))
+
 
     while True:
         stats.outer_iters += 1
         if len(T) >= max_add:
             break
+
+        current_shock_fraction = scheduled_shock_fraction()
+        if use_gradient_shock and len(T) > 0:
+            T_gate = np.array(T, dtype=int)
+            gw_full, glam_full = dro_minibatch_subgrad(X[T_gate], y[T_gate], w, lam, kappa, rho)
+            theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
+            grad = np.concatenate([gw_full, np.array([glam_full], dtype=np.float64)])
+            residual = projected_gradient_residual(theta, grad, current_eta(), lambda z: svm_project_theta(z, d))
+            residual_pre = float(residual)
+            current_shock_fraction = scheduled_shock_fraction(residual)
+            sigma_k = current_shock_fraction * G_l
+            gate_threshold = float(eta_grow) * sigma_k
+            max_steps = int(K_fixed if J_max is None else J_max)
+            min_steps = int(max(0, J_min))
+            check_every = max(1, int(residual_check_every))
+            steps_done = 0
+            t0 = time.perf_counter()
+            while steps_done <= max_steps:
+                gw_full, glam_full = dro_minibatch_subgrad(X[T_gate], y[T_gate], w, lam, kappa, rho)
+                theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
+                grad = np.concatenate([gw_full, np.array([glam_full], dtype=np.float64)])
+                residual = projected_gradient_residual(theta, grad, current_eta(), lambda z: svm_project_theta(z, d))
+                if not use_adaptive_stationarity_shock:
+                    current_shock_fraction = scheduled_shock_fraction(residual)
+                    sigma_k = current_shock_fraction * G_l
+                    gate_threshold = float(eta_grow) * sigma_k
+                if steps_done >= min_steps and residual <= gate_threshold:
+                    break
+                if steps_done >= max_steps:
+                    break
+                take = min(check_every, max_steps - steps_done)
+                for _ in range(take):
+                    eta = current_eta()
+                    t_step += 1
+                    M = T_gate.size
+                    pick = rng.integers(0, M, size=min(inner_batch_size, M))
+                    idx = T_gate[pick]
+                    w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta)
+                steps_done += int(take)
+            stats.solve_time += time.perf_counter() - t0
+            stats.solve_calls += 1
+            residual_values.append(float(residual))
+            inner_steps_used.append(int(steps_done))
+            gate_satisfied = bool(residual <= gate_threshold)
+            if not gate_satisfied:
+                gate_failures += 1
+            cached_sl = None
 
         if (cached_sl is None) or (outer_iter % slack_check_every == 0):
             compute_slacks_and_stop_score()
@@ -1109,7 +1220,36 @@ def p2l_projected_trust_region_batch_polished_T_only(
             prefix_cumsum = np.cumsum(rem_sl_sorted[:chosen_b])
             chosen_delta = prefix_perturbation_from_cumsum(prefix_cumsum, mean_T_slack, len(T), chosen_b)
         else:
-            batch, mean_T_slack, target_delta, chosen_delta = choose_selected_prefix_batch(cached_sl, batch_cap)
+            if use_gradient_shock:
+                rem_idx_sorted, rem_sl_sorted = remaining_sorted_indices_and_slacks(cached_sl)
+                chosen_b = shock_batch_cap(
+                    len(T),
+                    int(rem_idx_sorted.size),
+                    current_shock_fraction,
+                    None if use_adaptive_stationarity_shock else int(max_batch_absolute),
+                    None if use_adaptive_stationarity_shock else float(max_batch_fraction_of_T),
+                )
+                chosen_b = min(int(chosen_b), int(max_add - len(T)))
+                if chosen_b <= 0:
+                    batch = np.array([], dtype=int)
+                    mean_T_slack = 0.0
+                    target_delta = 0.0
+                    chosen_delta = 0.0
+                else:
+                    batch = rem_idx_sorted[:chosen_b].astype(int)
+                    assert np.array_equal(batch, rem_idx_sorted[:batch.size])
+                    mean_T_slack = float(np.mean(cached_sl[np.array(T, dtype=int)])) if len(T) > 0 else 0.0
+                    prefix_cumsum = np.cumsum(rem_sl_sorted[:chosen_b])
+                    chosen_delta = prefix_perturbation_from_cumsum(prefix_cumsum, mean_T_slack, len(T), chosen_b)
+                    target_delta = current_shock_fraction * G_l
+                    shock_fractions.append(float(current_shock_fraction))
+                    shock_hat = stationarity_shock(
+                        dro_per_sample_loss_subgradients(X[np.array(T, dtype=int)], y[np.array(T, dtype=int)], w, lam, kappa),
+                        dro_per_sample_loss_subgradients(X[batch], y[batch], w, lam, kappa),
+                    )
+                    shock_values.append(shock_hat)
+            else:
+                batch, mean_T_slack, target_delta, chosen_delta = choose_selected_prefix_batch(cached_sl, batch_cap)
 
         if batch.size == 0:
             break
@@ -1122,36 +1262,61 @@ def p2l_projected_trust_region_batch_polished_T_only(
         new_points = np.array(batch, dtype=int)
         buf = np.array(T[-recent_buffer:], dtype=int) if recent_buffer > 0 else new_points
         T_idx_new = np.array(T, dtype=int)
+        if use_adaptive_stationarity_shock and not in_bootstrap:
+            adaptive_trace.append({
+                "outer_iter": int(stats.outer_iters),
+                "active_size_before": int(T_idx_new.size - new_points.size),
+                "active_size_after": int(T_idx_new.size),
+                "batch_size": int(new_points.size),
+                "G_loss": float(G_l),
+                "r_pre": float(residual_pre),
+                "r_post": float(residual),
+                "s_k": float(current_shock_fraction),
+                "sigma_k": float(sigma_k),
+                "gate_threshold": float(gate_threshold),
+                "B_cap": int(chosen_b),
+                "inner_steps": int(steps_done),
+                "gate_satisfied": bool(gate_satisfied),
+                "gate_failure": bool(not gate_satisfied),
+                "delta_value": float(chosen_delta),
+                "realized_sigma": float(shock_hat),
+                "max_score_before_growth": float(cached_stop_score),
+                "tau_stop": float(tau),
+                "status": "grew",
+            })
 
 
         selected_obj_before = objective_on_indices(T_idx_new, w, lam)
 
 
-        t0 = time.perf_counter()
-        for _ in range(K_fixed):
-            eta = current_eta()
-            t_step += 1
+        if not use_gradient_shock:
+            t0 = time.perf_counter()
+            for _ in range(K_fixed):
+                eta = current_eta()
+                t_step += 1
 
-            if rng.random() < hard_step_prob:
-                if rng.random() < 0.7:
-                    j = int(rng.choice(new_points))
+                if rng.random() < hard_step_prob:
+                    if rng.random() < 0.7:
+                        j = int(rng.choice(new_points))
+                    else:
+                        j = int(rng.choice(buf))
+                    w, lam = projected_subgrad_step(w, lam, X[j], y[j], kappa, rho, eta)
                 else:
-                    j = int(rng.choice(buf))
-                w, lam = projected_subgrad_step(w, lam, X[j], y[j], kappa, rho, eta)
-            else:
-                M = T_idx_new.size
-                pick = rng.integers(0, M, size=min(inner_batch_size, M))
-                idx = T_idx_new[pick]
-                w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta)
+                    M = T_idx_new.size
+                    pick = rng.integers(0, M, size=min(inner_batch_size, M))
+                    idx = T_idx_new[pick]
+                    w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta)
 
-        stats.solve_time += time.perf_counter() - t0
+            stats.solve_time += time.perf_counter() - t0
 
 
         selected_obj_after = objective_on_indices(T_idx_new, w, lam)
         actual_progress = max(0.0, float(selected_obj_before - selected_obj_after))
         ratio = float(actual_progress / max(chosen_delta if chosen_delta is not None else 0.0, 1e-12))
+        stats.batch_sizes.append(int(len(new_points)))
+        stats.trust_ratios.append(float(ratio))
 
-        if not in_bootstrap:
+        if not in_bootstrap and not use_gradient_shock:
             if ratio < trust_eta_low:
                 batch_cap = int(max(bootstrap_batch, np.floor(batch_cap * trust_shrink)))
             elif ratio > trust_eta_high:
@@ -1200,6 +1365,14 @@ def p2l_projected_trust_region_batch_polished_T_only(
         T_idx = np.array(T, dtype=int)
         obj_full = objective_on_indices(T_idx, w, lam) if T_idx.size else float(rho * lam)
 
+    stats.batch_sizes = [int(x) for x in getattr(stats, "batch_sizes", [])]
+    stats.avg_stationarity_shock = float(np.mean(shock_values)) if shock_values else float("nan")
+    stats.max_stationarity_shock = float(np.max(shock_values)) if shock_values else float("nan")
+    stats.avg_shock_fraction = float(np.mean(shock_fractions)) if shock_fractions else float("nan")
+    stats.avg_stationarity_residual = float(np.mean(residual_values)) if residual_values else float("nan")
+    stats.stationarity_gate_failures = int(gate_failures)
+    stats.avg_inner_steps = float(np.mean(inner_steps_used)) if inner_steps_used else float("nan")
+    stats.adaptive_trace = adaptive_trace
     stats.total_time = time.perf_counter() - t_total0
     return w, float(lam), np.array(T, dtype=int), float(obj_full), stats
 

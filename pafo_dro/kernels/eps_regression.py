@@ -22,6 +22,8 @@ import matplotlib
 matplotlib.use(os.environ["MPLBACKEND"], force=True)
 import matplotlib.pyplot as plt
 
+from .gradient_shock import adaptive_shock_fraction, shock_batch_cap, stationarity_shock
+
 
 def predict(X, beta, bias):
     return X @ beta + bias
@@ -322,6 +324,12 @@ def per_sample_epsilon_losses(X, y, beta, bias, delta):
     residuals = X @ beta + bias - y
     losses, _ = epsilon_insensitive_loss_and_psi(residuals, delta)
     return losses
+
+
+def per_sample_epsilon_subgradients(X, y, beta, bias, delta):
+    residuals = X @ beta + bias - y
+    _, psi = epsilon_insensitive_loss_and_psi(residuals, delta)
+    return np.column_stack([psi[:, None] * X, psi])
 
 
 def per_sample_active_scores(X, y, beta, bias, delta, score_mode: str = "tube_excess"):
@@ -1716,6 +1724,15 @@ def p2l_gradient_trust_region_score(
     ratio_clip=10.0,
     pafo_perturbation_target: Optional[float] = None,
     pafo_tau_floor: float = 1.0e-12,
+    pafo_batching: str = "objective_perturbation",
+    shock_fraction: float = 0.25,
+    adaptive_c_sigma: float = 0.5,
+    adaptive_s_min: float = 0.05,
+    adaptive_s_max: float = 0.5,
+    eta_grow: float = 1.0,
+    J_min: int = 0,
+    J_max: Optional[int] = None,
+    residual_check_every: int = 1,
     debug_print=False,
 ):
     N, d = X.shape
@@ -1748,6 +1765,15 @@ def p2l_gradient_trust_region_score(
 
     rng = np.random.default_rng(0)
     L_est = estimate_lipschitz_for_gradient_step(X, rho, delta, l2)
+    batching_mode = str(pafo_batching or "").lower()
+    use_adaptive_shock = batching_mode in ("adaptive_stationarity_shock", "adaptive_gradient_shock", "adaptive_shock")
+    use_gradient_shock = use_adaptive_shock or batching_mode in ("gradient_shock", "stationarity_shock", "gradient_perturbation")
+    shock_values: list[float] = []
+    shock_fractions: list[float] = []
+    residual_values: list[float] = []
+    inner_steps_used: list[int] = []
+    gate_failures = 0
+    adaptive_trace: list[dict[str, float | int | bool | str]] = []
 
     if rho <= rho_low_threshold:
         alpha = float(alpha_low_rho)
@@ -1841,6 +1867,53 @@ def p2l_gradient_trust_region_score(
         if len(T) >= max_add:
             break
 
+        current_shock_fraction = float(shock_fraction)
+        G_l = np.sqrt(2.0)
+        if use_gradient_shock and len(T) > 0:
+            T_gate = np.array(T, dtype=int)
+            gb, gbias = robust_linreg_grad(X[T_gate], y[T_gate], beta, bias, rho, delta, l2=l2)
+            residual = float(np.linalg.norm(pack(gb, gbias)))
+            residual_pre = float(residual)
+            if use_adaptive_shock:
+                current_shock_fraction = adaptive_shock_fraction(residual, G_l, adaptive_c_sigma, adaptive_s_min, adaptive_s_max)
+            sigma_k = float(current_shock_fraction) * G_l
+            gate_threshold = float(eta_grow) * sigma_k
+            max_steps = int(K_inner if J_max is None else J_max)
+            min_steps = int(max(0, J_min))
+            check_every = max(1, int(residual_check_every))
+            steps_done = 0
+            t_gate = time.perf_counter()
+            while steps_done <= max_steps:
+                gb, gbias = robust_linreg_grad(X[T_gate], y[T_gate], beta, bias, rho, delta, l2=l2)
+                residual = float(np.linalg.norm(pack(gb, gbias)))
+                if steps_done >= min_steps and residual <= gate_threshold:
+                    break
+                if steps_done >= max_steps:
+                    break
+                take = min(check_every, max_steps - steps_done)
+                beta, bias = gradient_steps_on_T(
+                    X, y,
+                    T_idx=T_gate,
+                    beta=beta,
+                    bias=bias,
+                    rho=rho,
+                    delta=delta,
+                    steps=take,
+                    l2=l2,
+                    step_scale=step_scale,
+                    inner_batch_size=inner_batch_size,
+                    rng=rng,
+                    L_est=L_est,
+                )
+                steps_done += int(take)
+            stats.solve_time += time.perf_counter() - t_gate
+            stats.solve_calls += 1
+            residual_values.append(float(residual))
+            inner_steps_used.append(int(steps_done))
+            gate_satisfied = bool(residual <= gate_threshold)
+            if not gate_satisfied:
+                gate_failures += 1
+
         t0 = time.perf_counter()
         scores = per_sample_active_scores(X, y, beta, bias, delta, score_mode=score_mode)
         objective_losses = per_sample_epsilon_losses(X, y, beta, bias, delta)
@@ -1865,12 +1938,40 @@ def p2l_gradient_trust_region_score(
 
         t0 = time.perf_counter()
         rem_idx_sorted = _stable_descending_order(rem_idx, rem_scores)
-        batch, pred_delta, target = _choose_selected_prefix(
-            rem_idx_sorted=rem_idx_sorted,
-            objective_losses=objective_losses,
-            T_idx=T_idx_old,
-            bootstrap=bootstrap,
-        )
+        if use_gradient_shock and not bootstrap:
+            b = shock_batch_cap(
+                len(T),
+                int(rem_idx_sorted.size),
+                current_shock_fraction,
+                None if use_adaptive_shock else int(max_batch_absolute),
+                None if use_adaptive_shock else float(max_batch_fraction_of_T),
+            )
+            b = min(int(b), int(max_add - len(T)))
+            if b > 0:
+                batch = rem_idx_sorted[:b].astype(int)
+                losses_T = objective_losses[T_idx_old] if T_idx_old.size else np.array([], dtype=np.float64)
+                prefix_losses = objective_losses[batch]
+                mean_T = float(np.mean(losses_T)) if losses_T.size else 0.0
+                pred_delta = float((b / float(len(T) + b)) * max(0.0, float(np.mean(prefix_losses)) - mean_T))
+                target = float(current_shock_fraction) * G_l
+                shock_fractions.append(float(current_shock_fraction))
+                shock_hat = stationarity_shock(
+                    per_sample_epsilon_subgradients(X[T_idx_old], y[T_idx_old], beta, bias, delta),
+                    per_sample_epsilon_subgradients(X[batch], y[batch], beta, bias, delta),
+                )
+                shock_values.append(shock_hat)
+            else:
+                batch = np.array([], dtype=int)
+                pred_delta = 0.0
+                target = 0.0
+                shock_hat = 0.0
+        else:
+            batch, pred_delta, target = _choose_selected_prefix(
+                rem_idx_sorted=rem_idx_sorted,
+                objective_losses=objective_losses,
+                T_idx=T_idx_old,
+                bootstrap=bootstrap,
+            )
         stats.select_time += time.perf_counter() - t0
 
         if batch.size == 0:
@@ -1882,29 +1983,52 @@ def p2l_gradient_trust_region_score(
             T.append(int(j))
 
         T_idx_new = np.array(T, dtype=int)
+        if use_adaptive_shock and not bootstrap:
+            adaptive_trace.append({
+                "outer_iter": int(stats.outer_iters),
+                "active_size_before": int(T_idx_old.size),
+                "active_size_after": int(T_idx_new.size),
+                "batch_size": int(batch.size),
+                "G_loss": float(G_l),
+                "r_pre": float(residual_pre),
+                "r_post": float(residual),
+                "s_k": float(current_shock_fraction),
+                "sigma_k": float(sigma_k),
+                "gate_threshold": float(gate_threshold),
+                "B_cap": int(batch.size),
+                "inner_steps": int(steps_done),
+                "gate_satisfied": bool(gate_satisfied),
+                "gate_failure": bool(not gate_satisfied),
+                "delta_value": float(pred_delta),
+                "realized_sigma": float(shock_hat),
+                "max_score_before_growth": float(stop_score),
+                "tau_stop": float(tau_score),
+                "status": "grew",
+            })
 
         beta_before = beta.copy()
         bias_before = float(bias)
         obj_before_on_new_T = _active_objective_on_indices(T_idx_new, beta_before, bias_before)
 
 
-        t0 = time.perf_counter()
-        beta, bias = gradient_steps_on_T(
-            X, y,
-            T_idx=T_idx_new,
-            beta=beta,
-            bias=bias,
-            rho=rho,
-            delta=delta,
-            steps=K_inner,
-            l2=l2,
-            step_scale=step_scale,
-            inner_batch_size=inner_batch_size,
-            rng=rng,
-            L_est=L_est,
-        )
-        stats.solve_time += time.perf_counter() - t0
-        stats.solve_calls += 1
+        if not use_gradient_shock:
+            t0 = time.perf_counter()
+            beta, bias = gradient_steps_on_T(
+                X, y,
+                T_idx=T_idx_new,
+                beta=beta,
+                bias=bias,
+                rho=rho,
+                delta=delta,
+                steps=K_inner,
+                l2=l2,
+                step_scale=step_scale,
+                inner_batch_size=inner_batch_size,
+                rng=rng,
+                L_est=L_est,
+            )
+            stats.solve_time += time.perf_counter() - t0
+            stats.solve_calls += 1
 
         obj_after_on_new_T = _active_objective_on_indices(T_idx_new, beta, bias)
         actual_progress = max(0.0, obj_before_on_new_T - obj_after_on_new_T)
@@ -1914,7 +2038,7 @@ def p2l_gradient_trust_region_score(
         stats.batch_sizes.append(int(batch.size))
         stats.trust_ratios.append(float(ratio))
 
-        if not bootstrap:
+        if not bootstrap and not use_gradient_shock:
             if ratio < trust_eta_low:
                 batch_cap = max(1, int(np.floor(float(trust_shrink) * batch_cap)))
                 stats.trust_shrinks += 1
@@ -2020,6 +2144,13 @@ def p2l_gradient_trust_region_score(
     stats.background_only_size = 0
     stats.effective_size = int(T_idx.size)
     stats.effective_ratio = float(T_idx.size / max(1, N))
+    stats.avg_shock_fraction = float(np.mean(shock_fractions)) if shock_fractions else float("nan")
+    stats.avg_stationarity_shock = float(np.mean(shock_values)) if shock_values else float("nan")
+    stats.max_stationarity_shock = float(np.max(shock_values)) if shock_values else float("nan")
+    stats.avg_stationarity_residual = float(np.mean(residual_values)) if residual_values else float("nan")
+    stats.stationarity_gate_failures = int(gate_failures)
+    stats.avg_inner_steps = float(np.mean(inner_steps_used)) if inner_steps_used else float("nan")
+    stats.adaptive_trace = adaptive_trace
     stats.final_polish_mode = str(final_polish_mode)
 
     stats.total_time = time.perf_counter() - t_total0

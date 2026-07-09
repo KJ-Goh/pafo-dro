@@ -33,13 +33,26 @@ hyperparameters:
   p2l_add_batch: 512
 
   pafo_variant: selected_prefix_preferent
-  pafo_batching: selected_prefix
+  pafo_batching: adaptive_stationarity_shock
+  shock_fraction: 0.25
+  adaptive_c_sigma: 0.5
+  adaptive_s_min: 0.05
+  adaptive_s_max: 0.25
+  shock_fraction_mode: adaptive
+  shock_fraction_min: 0.10
+  shock_fraction_max: 0.75
+  shock_residual_scale: 0.25
+  eta_grow: 2.0
+  J_min: 0
+  J_max: 26
+  residual_check_every: 1
   pafo_progress: selected_objective
   pafo_tau_floor: 1.0e-12
 
   proj_K_inner: 10
   proj_eta0: 0.25
   inner_batch_size: 512
+  proj_max_add: 6500
   polish_steps: 0
   polish_batch: 512
   polish_eta0: 0.05
@@ -50,8 +63,8 @@ hyperparameters:
   bootstrap_strategy: top_prefix
 
   batch_cap_init: 64
-  max_batch_absolute: 128
-  max_batch_fraction_of_T: 0.25
+  max_batch_absolute: 512
+  max_batch_fraction_of_T: 0.4
   trust_eta_low: 0.25
   trust_eta_high: 0.75
   trust_shrink: 0.5

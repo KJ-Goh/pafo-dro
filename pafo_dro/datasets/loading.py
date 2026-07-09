@@ -31,6 +31,38 @@ def _maybe_subsample(X: np.ndarray, y: np.ndarray, max_samples: int | None, seed
     return X[idx], y[idx]
 
 
+def _maybe_clip_row_l2_norm(
+    X_train: np.ndarray,
+    X_test: np.ndarray,
+    cfg: dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    if not bool(cfg.get("feature_row_l2_clip", False)):
+        return X_train, X_test, {"feature_row_l2_clip": False}
+    radius = float(cfg.get("feature_row_l2_radius", 1.0))
+    if radius <= 0.0:
+        raise ValueError("feature_row_l2_radius must be positive.")
+
+    def clip(X: np.ndarray) -> np.ndarray:
+        norms = np.linalg.norm(X, axis=1)
+        scale = np.maximum(1.0, norms / radius)
+        return X / scale[:, None]
+
+    before_train = float(np.max(np.linalg.norm(X_train, axis=1))) if X_train.size else 0.0
+    before_test = float(np.max(np.linalg.norm(X_test, axis=1))) if X_test.size else 0.0
+    X_train = clip(np.asarray(X_train, dtype=np.float64))
+    X_test = clip(np.asarray(X_test, dtype=np.float64))
+    after_train = float(np.max(np.linalg.norm(X_train, axis=1))) if X_train.size else 0.0
+    after_test = float(np.max(np.linalg.norm(X_test, axis=1))) if X_test.size else 0.0
+    return X_train, X_test, {
+        "feature_row_l2_clip": True,
+        "feature_row_l2_radius": radius,
+        "max_train_row_norm_before_clip": before_train,
+        "max_test_row_norm_before_clip": before_test,
+        "max_train_row_norm_after_clip": after_train,
+        "max_test_row_norm_after_clip": after_test,
+    }
+
+
 def _standardized_regression_bundle(
     name: str,
     X: np.ndarray,
@@ -62,6 +94,7 @@ def _standardized_regression_bundle(
                 X_train, y_train, delta=float(attack.get("delta", cfg.get("delta", 1.0))), **_attack_kwargs(attack)
             )
 
+    X_train, X_test, norm_info = _maybe_clip_row_l2_norm(X_train, X_test, cfg)
     return DatasetBundle(
         name=name,
         task="regression",
@@ -74,7 +107,7 @@ def _standardized_regression_bundle(
         target_mean=float(y_scaler.mean_[0]),
         target_std=float(y_scaler.scale_[0]),
         y_scaler=y_scaler,
-        metadata={"attack": attack_info},
+        metadata={"attack": attack_info, "feature_norm": norm_info},
     )
 
 
@@ -387,7 +420,8 @@ def load_mnist_1v7(cfg: dict[str, Any]) -> DatasetBundle:
         X_train, y_train, attack_info = apply_classification_training_attack(
             X_train, y_train, reference="hinge", **_attack_kwargs(attack)
         )
-    return DatasetBundle("mnist_1v7", "classification", X_train, y_train, X_test, y_test, metadata={"attack": attack_info})
+    X_train, X_test, norm_info = _maybe_clip_row_l2_norm(X_train, X_test, cfg)
+    return DatasetBundle("mnist_1v7", "classification", X_train, y_train, X_test, y_test, metadata={"attack": attack_info, "feature_norm": norm_info})
 
 
 def load_letter_ij(cfg: dict[str, Any]) -> DatasetBundle:
@@ -426,7 +460,8 @@ def load_letter_ij(cfg: dict[str, Any]) -> DatasetBundle:
         X_train, y_train, attack_info = apply_classification_training_attack(
             X_train, y_train, reference="logistic", **_attack_kwargs(attack)
         )
-    return DatasetBundle("letter_ij", "classification", X_train, y_train, X_test, y_test, metadata={"attack": attack_info})
+    X_train, X_test, norm_info = _maybe_clip_row_l2_norm(X_train, X_test, cfg)
+    return DatasetBundle("letter_ij", "classification", X_train, y_train, X_test, y_test, metadata={"attack": attack_info, "feature_norm": norm_info})
 
 
 def load_superconductivity(cfg: dict[str, Any]) -> DatasetBundle:
