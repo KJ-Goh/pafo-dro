@@ -20,6 +20,8 @@
     "seed": 0
   },
   "hyperparameters": {
+    "J_max": 120,
+    "J_min": 0,
     "K_inner": 120,
     "batch_cap_init": 40,
     "bootstrap_batch": 60,
@@ -27,6 +29,7 @@
     "bootstrap_strategy": "top_prefix",
     "coreset_ratio": 0.15,
     "eta0": 0.15,
+    "eta_grow": 1.0,
     "final_polish_batch": 1024,
     "final_polish_eta0": 0.03,
     "final_polish_steps": 0,
@@ -37,8 +40,11 @@
     "max_batch_fraction_of_T": 0.35,
     "p2l_add_batch": 512,
     "pafo_alpha": 0.05,
+    "pafo_batching": "gradient_shock",
     "pafo_tau_floor": 1e-12,
     "pafo_variant": "selected_prefix_preferent",
+    "residual_check_every": 5,
+    "shock_fraction": 0.25,
     "stop_rule": "max",
     "tau": 0.65,
     "trust_eta_high": 0.75,

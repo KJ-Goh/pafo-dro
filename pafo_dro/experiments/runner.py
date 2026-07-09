@@ -23,7 +23,9 @@ RESULT_COLUMNS = [
     "N_train", "N_test", "d", "T_size", "T_ratio", "C_size", "C_ratio",
     "background_size", "background_overlap", "background_only_size",
     "effective_size", "effective_ratio", "outer_iters", "solve_calls",
-    "avg_batch", "median_trust_ratio", "w_norm", "beta_norm", "lambda",
+    "avg_batch", "median_trust_ratio", "avg_shock_fraction", "avg_stationarity_shock", "max_stationarity_shock",
+    "avg_stationarity_residual", "stationarity_gate_failures", "avg_inner_steps",
+    "w_norm", "beta_norm", "lambda",
     "test_acc", "test_logloss", "test_err", "test_margin_lt1",
     "test_robust_branch_frac", "test_union", "train_union",
     "test_rmse", "test_rmse_orig", "test_mae", "test_mae_orig", "test_r2",
@@ -81,6 +83,29 @@ def write_results(rows: list[dict[str, Any]], cfg: dict[str, Any]) -> Path:
         writer.writeheader()
         for row in rows:
             writer.writerow(_clean_row(row, cfg))
+    trace_rows: list[dict[str, Any]] = []
+    for row in rows:
+        for trace in row.get("_adaptive_trace_rows", []) or []:
+            trace_row = {
+                "experiment": cfg["experiment"]["name"],
+                "dataset": row.get("dataset", ""),
+                "task": row.get("task", ""),
+                "model": row.get("model", ""),
+                "method": row.get("method", ""),
+                "rho": row.get("rho", ""),
+                "seed": int(cfg["experiment"].get("seed", 0)),
+            }
+            trace_row.update(trace)
+            trace_rows.append(trace_row)
+    if trace_rows:
+        trace_path = output_dir / "adaptive_trace.csv"
+        fieldnames = sorted({key for trace in trace_rows for key in trace})
+        leading = ["experiment", "dataset", "task", "model", "method", "rho", "seed", "outer_iter"]
+        fieldnames = [key for key in leading if key in fieldnames] + [key for key in fieldnames if key not in leading]
+        with trace_path.open("w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(trace_rows)
     meta_path = output_dir / "config_resolved.json"
     meta_path.write_text(json.dumps(cfg, indent=2, sort_keys=True), encoding="utf-8")
     return path

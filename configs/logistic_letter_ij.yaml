@@ -36,11 +36,27 @@ hyperparameters:
   logit_score_mode: slack
 
   pafo_variant: selected_prefix_preferent
+  pafo_batching: residual_budget
+  residual_budget:
+    target_residual_fraction: 0.10
+    min_shock_fraction: 0.07
+    allow_uncertified_growth: false
+    min_batch_if_certified: 1
+    max_batch_absolute: null
+    max_batch_fraction_remaining: null
+    shock_clip_eps: 1.0e-12
+  shock_fraction: 0.15
+  adaptive_c_sigma: 0.5
+  adaptive_s_min: 0.05
+  adaptive_s_max: 0.20
+  eta_grow: 1.0
+  J_max: 10000
+  residual_check_every: 5
   stop_rule: max
 
   K_inner: 120
-  eta0: 0.15
-  inner_batch_size: 192
+  eta0: 0.60
+  inner_batch_size: 384
 
   pafo_alpha: 0.05
   pafo_tau_floor: 1.0e-12
@@ -53,7 +69,7 @@ hyperparameters:
   trust_grow: 1.5
 
   bootstrap_outer_iters: 1
-  bootstrap_batch: 60
+  bootstrap_batch: 320
   bootstrap_strategy: top_prefix
 
   final_polish_steps: 0

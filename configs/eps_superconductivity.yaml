@@ -33,17 +33,33 @@ methods: [full_cvxpy, dualcore_cvxpy, p2l_cvxpy, pafo]
 
 hyperparameters:
   coreset_ratio: 0.15
-  tau_score: 0.1
+  tau_score: 0.12
   score_mode: tube_excess
 
   pafo_variant: selected_prefix_preferent
+  pafo_batching: residual_budget
+  residual_budget:
+    target_residual_fraction: 0.25
+    min_shock_fraction: 0.246
+    allow_uncertified_growth: false
+    min_batch_if_certified: 1
+    max_batch_absolute: null
+    max_batch_fraction_remaining: null
+    shock_clip_eps: 1.0e-12
+  shock_fraction: 0.08
+  adaptive_c_sigma: 0.5
+  adaptive_s_min: 0.05
+  adaptive_s_max: 0.50
+  eta_grow: 1.0
+  J_max: 10000
+  residual_check_every: 1
   stop_rule: max
 
   p2l_add_batch: 1024
 
   K_inner: 160
   step_scale: 0.8
-  inner_batch_size: 4096
+  inner_batch_size: 2048
 
   final_polish_mode: adam
   final_polish_steps: 0

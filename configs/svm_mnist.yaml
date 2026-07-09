@@ -16,7 +16,7 @@ dataset:
 
 model:
   name: svm
-  kappa: 0.5
+  kappa: 3.0
   rho_grid: {type: logspace, start: -4, stop: -1, num: 7}
 
 solver:
@@ -28,12 +28,31 @@ methods: [full_cvxpy, dualcore_cvxpy, p2l_cvxpy, pafo]
 hyperparameters:
   coreset_ratio: 0.15
 
-  tau: 0.1
+  tau: 0.7
   stop_rule: max
   p2l_add_batch: 512
 
   pafo_variant: selected_prefix_preferent
-  pafo_batching: selected_prefix
+  pafo_batching: residual_budget
+  residual_budget:
+    target_residual_fraction: 0.10
+    min_shock_fraction: 0.095
+    allow_uncertified_growth: false
+    min_batch_if_certified: 1
+    max_batch_absolute: null
+    max_batch_fraction_remaining: null
+    shock_clip_eps: 1.0e-12
+  shock_fraction: 0.25
+  adaptive_c_sigma: 0.5
+  adaptive_s_min: 0.05
+  adaptive_s_max: 0.25
+  shock_fraction_mode: adaptive
+  shock_fraction_min: 0.10
+  shock_fraction_max: 0.75
+  shock_residual_scale: 0.25
+  eta_grow: 2.0
+  J_max: 10000
+  residual_check_every: 1
   pafo_progress: selected_objective
   pafo_tau_floor: 1.0e-12
 
@@ -44,14 +63,14 @@ hyperparameters:
   polish_batch: 512
   polish_eta0: 0.05
 
-  bootstrap_outer_iters: 0
-  bootstrap_batch: 64
-  bootstrap_min_T: 512
+  bootstrap_outer_iters: 1
+  bootstrap_batch: 768
+  bootstrap_min_T: 768
   bootstrap_strategy: top_prefix
 
   batch_cap_init: 64
-  max_batch_absolute: 128
-  max_batch_fraction_of_T: 0.25
+  max_batch_absolute: 512
+  max_batch_fraction_of_T: 0.4
   trust_eta_low: 0.25
   trust_eta_high: 0.75
   trust_shrink: 0.5

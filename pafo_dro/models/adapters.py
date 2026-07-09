@@ -32,7 +32,7 @@ def _common_row(model: str, method: str, rho: float, data: DatasetBundle, stats:
     dualcore_overhead = 0.0
     if method == "dualcore_cvxpy":
         dualcore_overhead = max(0.0, total_time - construct_time - solve_time)
-    return {
+    row = {
         "dataset": data.name,
         "task": data.task,
         "model": model,
@@ -62,12 +62,22 @@ def _common_row(model: str, method: str, rho: float, data: DatasetBundle, stats:
         "solve_calls": int(_stats_value(stats, "solve_calls", default=0)),
         "avg_batch": float(np.mean(batch_sizes)) if batch_sizes else float(_stats_value(stats, "avg_batch", default=0.0)),
         "median_trust_ratio": float(np.median(trust_ratios)) if trust_ratios else float(_stats_value(stats, "median_trust_ratio", default=np.nan)),
+        "avg_shock_fraction": float(_stats_value(stats, "avg_shock_fraction", default=np.nan)),
+        "avg_stationarity_shock": float(_stats_value(stats, "avg_stationarity_shock", default=np.nan)),
+        "max_stationarity_shock": float(_stats_value(stats, "max_stationarity_shock", default=np.nan)),
+        "avg_stationarity_residual": float(_stats_value(stats, "avg_stationarity_residual", default=np.nan)),
+        "stationarity_gate_failures": int(_stats_value(stats, "stationarity_gate_failures", default=0)),
+        "avg_inner_steps": float(_stats_value(stats, "avg_inner_steps", default=np.nan)),
         "background_size": int(_stats_value(stats, "background_size", default=0)),
         "background_overlap": int(_stats_value(stats, "background_overlap", default=0)),
         "background_only_size": int(_stats_value(stats, "background_only_size", default=0)),
         "effective_size": int(_stats_value(stats, "effective_size", default=0)),
         "effective_ratio": float(_stats_value(stats, "effective_ratio", default=0.0)),
     }
+    trace_rows = _stats_value(stats, "adaptive_trace", default=[])
+    if trace_rows:
+        row["_adaptive_trace_rows"] = list(trace_rows)
+    return row
 
 
 def _hyperparameters_for_rho(cfg: dict[str, Any], rho: float) -> dict[str, Any]:
@@ -99,6 +109,19 @@ def _scale_grid(value: Any) -> list[float]:
             return [float(x) for x in np.logspace(start, stop, num)]
         raise ValueError(f"Unsupported margin_scale_grid type: {kind}")
     return [float(x) for x in value]
+
+
+def _residual_budget_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
+    nested = hp.get("residual_budget", {}) or {}
+    return {
+        "residual_budget_target_fraction": hp.get("residual_budget_target_fraction", nested.get("target_residual_fraction", 0.35)),
+        "residual_budget_min_shock_fraction": hp.get("residual_budget_min_shock_fraction", nested.get("min_shock_fraction", 0.03)),
+        "residual_budget_allow_uncertified_growth": hp.get("residual_budget_allow_uncertified_growth", nested.get("allow_uncertified_growth", False)),
+        "residual_budget_min_batch_if_certified": hp.get("residual_budget_min_batch_if_certified", nested.get("min_batch_if_certified", 1)),
+        "residual_budget_max_batch_absolute": hp.get("residual_budget_max_batch_absolute", nested.get("max_batch_absolute", None)),
+        "residual_budget_max_batch_fraction_remaining": hp.get("residual_budget_max_batch_fraction_remaining", nested.get("max_batch_fraction_remaining", None)),
+        "residual_budget_shock_clip_eps": hp.get("residual_budget_shock_clip_eps", nested.get("shock_clip_eps", 1e-12)),
+    }
 
 
 def _is_selected_prefix_preferent(hp: dict[str, Any]) -> bool:
@@ -259,7 +282,20 @@ class SVMAdapter(BaseModelAdapter):
                 rho_low_threshold=hp.get("rho_low_threshold", 1e-3),
                 rho_mid_threshold=hp.get("rho_mid_threshold", 1e-2),
                 pafo_tau_floor=hp.get("pafo_tau_floor", 1e-12),
+                pafo_batching=hp.get("pafo_batching", hp.get("batching_mode", "objective_perturbation")),
+                shock_fraction=hp.get("shock_fraction", 0.25),
+                shock_fraction_mode=hp.get("shock_fraction_mode", "constant"),
+                shock_fraction_min=hp.get("shock_fraction_min", 0.05),
+                shock_fraction_max=hp.get("shock_fraction_max", 1.0),
+                shock_residual_scale=hp.get("shock_residual_scale", 0.25),
+                adaptive_c_sigma=hp.get("adaptive_c_sigma", hp.get("c_sigma", 0.5)),
+                adaptive_s_min=hp.get("adaptive_s_min", hp.get("s_min", 0.05)),
+                adaptive_s_max=hp.get("adaptive_s_max", hp.get("s_max", 0.5)),
+                eta_grow=hp.get("eta_grow", 1.0),
+                J_max=hp.get("J_max", hp.get("proj_K_inner", hp.get("K_inner", 30))),
+                residual_check_every=hp.get("residual_check_every", 5),
                 eval_full_objective=True,
+                **_residual_budget_kwargs(hp),
             )
             if hp.get("margin_calibration", False):
                 t0 = time.perf_counter()
@@ -383,6 +419,15 @@ class LogisticAdapter(BaseModelAdapter):
                 max_batch_fraction_of_T=hp.get("max_batch_fraction_of_T", 0.25),
                 selected_trust_eps=hp.get("selected_trust_eps", 1e-12),
                 stop_rule=hp.get("stop_rule", "max"),
+                pafo_batching=hp.get("pafo_batching", hp.get("batching_mode", "objective_perturbation")),
+                shock_fraction=hp.get("shock_fraction", 0.25),
+                adaptive_c_sigma=hp.get("adaptive_c_sigma", hp.get("c_sigma", 0.5)),
+                adaptive_s_min=hp.get("adaptive_s_min", hp.get("s_min", 0.05)),
+                adaptive_s_max=hp.get("adaptive_s_max", hp.get("s_max", 0.5)),
+                eta_grow=hp.get("eta_grow", 1.0),
+                J_max=hp.get("J_max", hp.get("K_inner", 30)),
+                residual_check_every=hp.get("residual_check_every", 5),
+                **_residual_budget_kwargs(hp),
             )
             return self._row(method, rho, data, w, lam, obj, stats, T, kappa)
 
@@ -515,7 +560,16 @@ class RegressionAdapter(BaseModelAdapter):
                 rho_mid_threshold=hp.get("rho_mid_threshold", 1e-2),
                 pafo_perturbation_target=hp.get("pafo_perturbation_target", None),
                 pafo_tau_floor=hp.get("pafo_tau_floor", 1e-12),
+                pafo_batching=hp.get("pafo_batching", hp.get("batching_mode", "objective_perturbation")),
+                shock_fraction=hp.get("shock_fraction", 0.25),
+                adaptive_c_sigma=hp.get("adaptive_c_sigma", hp.get("c_sigma", 0.5)),
+                adaptive_s_min=hp.get("adaptive_s_min", hp.get("s_min", 0.05)),
+                adaptive_s_max=hp.get("adaptive_s_max", hp.get("s_max", 0.5)),
+                eta_grow=hp.get("eta_grow", 1.0),
+                J_max=hp.get("J_max", hp.get("K_inner", 30)),
+                residual_check_every=hp.get("residual_check_every", 1),
                 debug_print=hp.get("debug_print", False),
+                **_residual_budget_kwargs(hp),
             )
             ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
             return self._row(method, rho, data, beta, bias, obj, stats, T, ev)
