@@ -111,6 +111,19 @@ def _scale_grid(value: Any) -> list[float]:
     return [float(x) for x in value]
 
 
+def _residual_budget_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
+    nested = hp.get("residual_budget", {}) or {}
+    return {
+        "residual_budget_target_fraction": hp.get("residual_budget_target_fraction", nested.get("target_residual_fraction", 0.35)),
+        "residual_budget_min_shock_fraction": hp.get("residual_budget_min_shock_fraction", nested.get("min_shock_fraction", 0.03)),
+        "residual_budget_allow_uncertified_growth": hp.get("residual_budget_allow_uncertified_growth", nested.get("allow_uncertified_growth", False)),
+        "residual_budget_min_batch_if_certified": hp.get("residual_budget_min_batch_if_certified", nested.get("min_batch_if_certified", 1)),
+        "residual_budget_max_batch_absolute": hp.get("residual_budget_max_batch_absolute", nested.get("max_batch_absolute", None)),
+        "residual_budget_max_batch_fraction_remaining": hp.get("residual_budget_max_batch_fraction_remaining", nested.get("max_batch_fraction_remaining", None)),
+        "residual_budget_shock_clip_eps": hp.get("residual_budget_shock_clip_eps", nested.get("shock_clip_eps", 1e-12)),
+    }
+
+
 def _is_selected_prefix_preferent(hp: dict[str, Any]) -> bool:
     return str(hp.get("pafo_variant", "")).lower() == "selected_prefix_preferent"
 
@@ -279,10 +292,10 @@ class SVMAdapter(BaseModelAdapter):
                 adaptive_s_min=hp.get("adaptive_s_min", hp.get("s_min", 0.05)),
                 adaptive_s_max=hp.get("adaptive_s_max", hp.get("s_max", 0.5)),
                 eta_grow=hp.get("eta_grow", 1.0),
-                J_min=hp.get("J_min", 0),
                 J_max=hp.get("J_max", hp.get("proj_K_inner", hp.get("K_inner", 30))),
                 residual_check_every=hp.get("residual_check_every", 5),
                 eval_full_objective=True,
+                **_residual_budget_kwargs(hp),
             )
             if hp.get("margin_calibration", False):
                 t0 = time.perf_counter()
@@ -412,9 +425,9 @@ class LogisticAdapter(BaseModelAdapter):
                 adaptive_s_min=hp.get("adaptive_s_min", hp.get("s_min", 0.05)),
                 adaptive_s_max=hp.get("adaptive_s_max", hp.get("s_max", 0.5)),
                 eta_grow=hp.get("eta_grow", 1.0),
-                J_min=hp.get("J_min", 0),
                 J_max=hp.get("J_max", hp.get("K_inner", 30)),
                 residual_check_every=hp.get("residual_check_every", 5),
+                **_residual_budget_kwargs(hp),
             )
             return self._row(method, rho, data, w, lam, obj, stats, T, kappa)
 
@@ -553,10 +566,10 @@ class RegressionAdapter(BaseModelAdapter):
                 adaptive_s_min=hp.get("adaptive_s_min", hp.get("s_min", 0.05)),
                 adaptive_s_max=hp.get("adaptive_s_max", hp.get("s_max", 0.5)),
                 eta_grow=hp.get("eta_grow", 1.0),
-                J_min=hp.get("J_min", 0),
                 J_max=hp.get("J_max", hp.get("K_inner", 30)),
                 residual_check_every=hp.get("residual_check_every", 1),
                 debug_print=hp.get("debug_print", False),
+                **_residual_budget_kwargs(hp),
             )
             ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
             return self._row(method, rho, data, beta, bias, obj, stats, T, ev)

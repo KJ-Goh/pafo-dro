@@ -10,7 +10,15 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from .gradient_shock import adaptive_shock_fraction, projected_gradient_residual, shock_batch_cap, stationarity_shock
+from .gradient_shock import (
+    adaptive_shock_fraction,
+    apply_engineering_batch_caps,
+    projected_gradient_residual,
+    residual_budget_batch_cap,
+    shock_batch_cap,
+    stationarity_shock,
+    worst_case_stationarity_shock,
+)
 
 
 mnist = None
@@ -892,9 +900,15 @@ def p2l_projected_trust_region_batch_polished_T_only(
     adaptive_s_min: float = 0.05,
     adaptive_s_max: float = 0.5,
     eta_grow: float = 1.0,
-    J_min: int = 0,
     J_max: int | None = None,
     residual_check_every: int = 5,
+    residual_budget_target_fraction: float = 0.35,
+    residual_budget_min_shock_fraction: float = 0.03,
+    residual_budget_allow_uncertified_growth: bool = False,
+    residual_budget_min_batch_if_certified: int = 1,
+    residual_budget_max_batch_absolute: int | None = None,
+    residual_budget_max_batch_fraction_remaining: float | None = None,
+    residual_budget_shock_clip_eps: float = 1e-12,
 
 
     eval_full_objective: bool = True,
@@ -993,8 +1007,9 @@ def p2l_projected_trust_region_batch_polished_T_only(
     last_obj = None
     batch_cap = int(max(1, batch_cap_init))
     batching_mode = str(pafo_batching or "").lower()
+    use_residual_budget = batching_mode in ("residual_budget", "residual_budget_splitting")
     use_adaptive_stationarity_shock = batching_mode in ("adaptive_stationarity_shock", "adaptive_gradient_shock", "adaptive_shock")
-    use_gradient_shock = use_adaptive_stationarity_shock or batching_mode in ("gradient_shock", "stationarity_shock", "gradient_perturbation")
+    use_gradient_shock = use_residual_budget or use_adaptive_stationarity_shock or batching_mode in ("gradient_shock", "stationarity_shock", "gradient_perturbation")
     shock_values: list[float] = []
     shock_fractions: list[float] = []
     residual_values: list[float] = []
@@ -1128,7 +1143,8 @@ def p2l_projected_trust_region_batch_polished_T_only(
         T_idx = np.array(T, dtype=int)
         return objective_on_indices(T_idx, w, lam)
 
-    G_l = float(np.sqrt(1.0 + float(kappa) ** 2))
+    R_x = float(np.max(np.linalg.norm(X, axis=1))) if X.size else 1.0
+    G_l = float(np.sqrt(R_x * R_x + float(kappa) ** 2))
 
     def scheduled_shock_fraction(residual: float | None = None) -> float:
         if use_adaptive_stationarity_shock and residual is not None and np.isfinite(residual):
@@ -1155,9 +1171,10 @@ def p2l_projected_trust_region_batch_polished_T_only(
             residual_pre = float(residual)
             current_shock_fraction = scheduled_shock_fraction(residual)
             sigma_k = current_shock_fraction * G_l
-            gate_threshold = float(eta_grow) * sigma_k
+            target_residual_band = float(residual_budget_target_fraction) * G_l if use_residual_budget else float("nan")
+            min_shock_budget = float(residual_budget_min_shock_fraction) * G_l if use_residual_budget else 0.0
+            gate_threshold = max(0.0, target_residual_band - min_shock_budget) if use_residual_budget else float(eta_grow) * sigma_k
             max_steps = int(K_fixed if J_max is None else J_max)
-            min_steps = int(max(0, J_min))
             check_every = max(1, int(residual_check_every))
             steps_done = 0
             t0 = time.perf_counter()
@@ -1166,11 +1183,11 @@ def p2l_projected_trust_region_batch_polished_T_only(
                 theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
                 grad = np.concatenate([gw_full, np.array([glam_full], dtype=np.float64)])
                 residual = projected_gradient_residual(theta, grad, current_eta(), lambda z: svm_project_theta(z, d))
-                if not use_adaptive_stationarity_shock:
+                if not use_adaptive_stationarity_shock and not use_residual_budget:
                     current_shock_fraction = scheduled_shock_fraction(residual)
                     sigma_k = current_shock_fraction * G_l
                     gate_threshold = float(eta_grow) * sigma_k
-                if steps_done >= min_steps and residual <= gate_threshold:
+                if residual <= gate_threshold:
                     break
                 if steps_done >= max_steps:
                     break
@@ -1185,6 +1202,9 @@ def p2l_projected_trust_region_batch_polished_T_only(
                 steps_done += int(take)
             stats.solve_time += time.perf_counter() - t0
             stats.solve_calls += 1
+            if use_residual_budget:
+                sigma_k = max(0.0, float(target_residual_band) - float(residual))
+                current_shock_fraction = float(sigma_k / max(G_l, 1e-12))
             residual_values.append(float(residual))
             inner_steps_used.append(int(steps_done))
             gate_satisfied = bool(residual <= gate_threshold)
@@ -1222,14 +1242,39 @@ def p2l_projected_trust_region_batch_polished_T_only(
         else:
             if use_gradient_shock:
                 rem_idx_sorted, rem_sl_sorted = remaining_sorted_indices_and_slacks(cached_sl)
-                chosen_b = shock_batch_cap(
-                    len(T),
-                    int(rem_idx_sorted.size),
-                    current_shock_fraction,
-                    None if use_adaptive_stationarity_shock else int(max_batch_absolute),
-                    None if use_adaptive_stationarity_shock else float(max_batch_fraction_of_T),
-                )
-                chosen_b = min(int(chosen_b), int(max_add - len(T)))
+                if use_residual_budget:
+                    if not gate_satisfied and not bool(residual_budget_allow_uncertified_growth):
+                        cap_theory = 0
+                        chosen_b = 0
+                    else:
+                        cap_theory = residual_budget_batch_cap(
+                            len(T),
+                            G_l,
+                            sigma_k,
+                            int(rem_idx_sorted.size),
+                            residual_budget_shock_clip_eps,
+                        )
+                        cap_absolute = residual_budget_max_batch_absolute if residual_budget_max_batch_absolute is not None else max_batch_absolute
+                        cap_fraction = residual_budget_max_batch_fraction_remaining if residual_budget_max_batch_fraction_remaining is not None else max_batch_fraction_of_T
+                        chosen_b = apply_engineering_batch_caps(
+                            cap_theory,
+                            len(T),
+                            int(rem_idx_sorted.size),
+                            int(max_add - len(T)),
+                            cap_absolute,
+                            cap_fraction,
+                        )
+                        if chosen_b <= 0 and bool(residual_budget_allow_uncertified_growth) and rem_idx_sorted.size > 0:
+                            chosen_b = min(int(residual_budget_min_batch_if_certified), int(rem_idx_sorted.size), int(max_add - len(T)))
+                else:
+                    cap_theory = shock_batch_cap(
+                        len(T),
+                        int(rem_idx_sorted.size),
+                        current_shock_fraction,
+                        None if use_adaptive_stationarity_shock else int(max_batch_absolute),
+                        None if use_adaptive_stationarity_shock else float(max_batch_fraction_of_T),
+                    )
+                    chosen_b = min(int(cap_theory), int(max_add - len(T)))
                 if chosen_b <= 0:
                     batch = np.array([], dtype=int)
                     mean_T_slack = 0.0
@@ -1247,6 +1292,7 @@ def p2l_projected_trust_region_batch_polished_T_only(
                         dro_per_sample_loss_subgradients(X[np.array(T, dtype=int)], y[np.array(T, dtype=int)], w, lam, kappa),
                         dro_per_sample_loss_subgradients(X[batch], y[batch], w, lam, kappa),
                     )
+                    worst_shock_hat = worst_case_stationarity_shock(len(T), chosen_b, G_l)
                     shock_values.append(shock_hat)
             else:
                 batch, mean_T_slack, target_delta, chosen_delta = choose_selected_prefix_batch(cached_sl, batch_cap)
@@ -1262,26 +1308,40 @@ def p2l_projected_trust_region_batch_polished_T_only(
         new_points = np.array(batch, dtype=int)
         buf = np.array(T[-recent_buffer:], dtype=int) if recent_buffer > 0 else new_points
         T_idx_new = np.array(T, dtype=int)
-        if use_adaptive_stationarity_shock and not in_bootstrap:
+        if (use_adaptive_stationarity_shock or use_residual_budget) and not in_bootstrap:
             adaptive_trace.append({
                 "outer_iter": int(stats.outer_iters),
                 "active_size_before": int(T_idx_new.size - new_points.size),
                 "active_size_after": int(T_idx_new.size),
                 "batch_size": int(new_points.size),
                 "G_loss": float(G_l),
+                "residual_pre": float(residual_pre),
+                "residual_post": float(residual),
                 "r_pre": float(residual_pre),
                 "r_post": float(residual),
+                "target_residual_band": float(target_residual_band) if use_residual_budget else float("nan"),
                 "s_k": float(current_shock_fraction),
+                "sigma_budget": float(sigma_k),
                 "sigma_k": float(sigma_k),
                 "gate_threshold": float(gate_threshold),
+                "batch_cap_theory": int(cap_theory),
+                "batch_cap_engineering": int(chosen_b),
+                "batch_size_actual": int(new_points.size),
                 "B_cap": int(chosen_b),
                 "inner_steps": int(steps_done),
                 "gate_satisfied": bool(gate_satisfied),
                 "gate_failure": bool(not gate_satisfied),
                 "delta_value": float(chosen_delta),
+                "objective_perturbation": float(chosen_delta),
+                "realized_stationarity_shock": float(shock_hat),
+                "worst_case_stationarity_shock": float(worst_shock_hat),
+                "shock_certified_realized": bool(shock_hat <= sigma_k + 1e-12),
+                "shock_certified_worst_case": bool(worst_shock_hat <= sigma_k + 1e-12),
+                "shock_tightness_ratio": float(shock_hat / max(worst_shock_hat, 1e-12)),
                 "realized_sigma": float(shock_hat),
                 "max_score_before_growth": float(cached_stop_score),
                 "tau_stop": float(tau),
+                "growth_certified": bool(gate_satisfied and worst_shock_hat <= sigma_k + 1e-12),
                 "status": "grew",
             })
 
