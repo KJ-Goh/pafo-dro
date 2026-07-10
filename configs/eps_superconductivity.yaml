@@ -113,6 +113,6 @@ hyperparameters:
     initial_selection_strategy: fixed_prefix
     residual_policy: correction_target_plus_growth
     correction_residual_fraction: 0.01
-    target_growth_batch: 256
+    target_growth_batch: 512
     residual_schedule: constant
     invariant_tolerance: 1.0e-09
