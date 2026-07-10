@@ -25,6 +25,7 @@ RESULT_COLUMNS = [
     "effective_size", "effective_ratio", "outer_iters", "solve_calls",
     "avg_batch", "median_trust_ratio", "avg_shock_fraction", "avg_stationarity_shock", "max_stationarity_shock",
     "avg_stationarity_residual", "stationarity_gate_failures", "avg_inner_steps",
+    "termination_reason", "p2l_stop_satisfied", "certified_run",
     "w_norm", "beta_norm", "lambda",
     "test_acc", "test_logloss", "test_err", "test_margin_lt1",
     "test_robust_branch_frac", "test_union", "train_union",

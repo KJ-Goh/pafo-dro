@@ -69,6 +69,9 @@ def _common_row(model: str, method: str, rho: float, data: DatasetBundle, stats:
         "avg_stationarity_residual": float(_stats_value(stats, "avg_stationarity_residual", default=np.nan)),
         "stationarity_gate_failures": int(_stats_value(stats, "stationarity_gate_failures", default=0)),
         "avg_inner_steps": float(_stats_value(stats, "avg_inner_steps", default=np.nan)),
+        "termination_reason": str(_stats_value(stats, "termination_reason", default="")),
+        "p2l_stop_satisfied": bool(_stats_value(stats, "p2l_stop_satisfied", default=False)),
+        "certified_run": bool(_stats_value(stats, "certified_run", default=False)),
         "background_size": int(_stats_value(stats, "background_size", default=0)),
         "background_overlap": int(_stats_value(stats, "background_overlap", default=0)),
         "background_only_size": int(_stats_value(stats, "background_only_size", default=0)),
@@ -121,12 +124,16 @@ def _residual_budget_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
         "residual_budget_min_batch_if_certified": hp.get("residual_budget_min_batch_if_certified", nested.get("min_batch_if_certified", 1)),
         "residual_budget_max_batch_absolute": hp.get("residual_budget_max_batch_absolute", nested.get("max_batch_absolute", None)),
         "residual_budget_max_batch_fraction_remaining": hp.get("residual_budget_max_batch_fraction_remaining", nested.get("max_batch_fraction_remaining", None)),
-        "residual_budget_shock_clip_eps": hp.get("residual_budget_shock_clip_eps", nested.get("shock_clip_eps", 1e-12)),
+        "residual_budget_shock_clip_eps": hp.get("residual_budget_shock_clip_eps", nested.get("numerical_eps", nested.get("shock_clip_eps", 1e-12))),
     }
 
 
 def _is_selected_prefix_preferent(hp: dict[str, Any]) -> bool:
     return str(hp.get("pafo_variant", "")).lower() == "selected_prefix_preferent"
+
+
+def _is_oracle_safe_prefix(hp: dict[str, Any]) -> bool:
+    return str(hp.get("pafo_batching", hp.get("batching_mode", ""))).lower() == "oracle_residual_budget_safe_prefix"
 
 
 def _is_mro_method(method: str) -> bool:
@@ -239,6 +246,48 @@ def _validate_selected_prefix_preferent(hp: dict[str, Any]) -> None:
         raise ValueError("selected_prefix_preferent PAFO cannot use validation-based restore.")
     if int(hp.get("prepolish_validation_size", 0) or 0) != 0:
         raise ValueError("selected_prefix_preferent PAFO cannot use pre-polish validation samples.")
+    if _is_oracle_safe_prefix(hp):
+        nested = hp.get("residual_budget", {}) or {}
+        prohibited_top = (
+            "shock_fraction",
+            "shock_fraction_mode",
+            "shock_fraction_min",
+            "shock_fraction_max",
+            "shock_residual_scale",
+            "eta_grow",
+            "batch_cap_init",
+            "max_batch_absolute",
+            "max_batch_fraction_of_T",
+            "trust_eta_low",
+            "trust_eta_high",
+            "trust_shrink",
+            "trust_grow",
+        )
+        prohibited_nested = (
+            "min_shock_fraction",
+            "allow_uncertified_growth",
+            "min_batch_if_certified",
+            "max_batch_fraction_remaining",
+            "shock_clip_eps",
+        )
+        for name in prohibited_top:
+            if name in hp:
+                raise ValueError(f"{name} is incompatible with oracle_residual_budget_safe_prefix.")
+        for name in prohibited_nested:
+            if name in nested:
+                raise ValueError(f"residual_budget.{name} is incompatible with oracle_residual_budget_safe_prefix.")
+        if float(nested.get("target_residual_fraction", hp.get("residual_budget_target_fraction", 0.0))) < 0.0:
+            raise ValueError("residual_budget.target_residual_fraction must be nonnegative.")
+        if int(hp.get("J_max", 0) or 0) < 0:
+            raise ValueError("J_max must be nonnegative.")
+        if int(hp.get("residual_check_every", 1) or 1) < 1:
+            raise ValueError("residual_check_every must be at least one.")
+        if int(hp.get("polish_steps", hp.get("final_polish_steps", 0)) or 0) != 0:
+            raise ValueError("oracle_residual_budget_safe_prefix requires zero final polish steps.")
+        if int(hp.get("final_polish_steps", 0) or 0) != 0:
+            raise ValueError("oracle_residual_budget_safe_prefix requires zero final polish steps.")
+        if bool(hp.get("ray_polish", False)):
+            raise ValueError("oracle_residual_budget_safe_prefix requires ray polish to be disabled.")
 
 
 @dataclass
@@ -357,7 +406,7 @@ class SVMAdapter(BaseModelAdapter):
                 recent_buffer=hp.get("proj_recent_buffer", 0),
                 inner_batch_size=hp.get("inner_batch_size", 512),
                 hard_step_prob=hp.get("hard_step_prob", 0.0),
-                do_polish=hp.get("do_polish", True),
+                do_polish=hp.get("do_polish", int(hp.get("polish_steps", 3000) or 0) > 0),
                 polish_steps=hp.get("polish_steps", 3000),
                 polish_batch=hp.get("polish_batch", 512),
                 polish_eta0=hp.get("polish_eta0", 0.05),

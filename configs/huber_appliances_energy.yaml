@@ -3,7 +3,6 @@ experiment:
   seed: 0
   output_dir: results/huber_appliances_energy_preferent_pafo
   results_file: results.csv
-
 dataset:
   name: appliances_energy
   local_path: data/energydata_complete.csv
@@ -13,29 +12,41 @@ dataset:
     gaussian_feature_std: 0.25
     random_target_fraction: 0.0
     random_target_std: 1.0
-    huber_boundary_fraction: 0.10
+    huber_boundary_fraction: 0.1
     leverage_fraction: 0.0
     leverage_attack_strength: 1.0
     outlier_fraction: 0.0
     seed: 123
-
 model:
   name: huber_regression
-  delta: 0.20
-  l2: 1.0e-8
-  rho_grid: {type: logspace, start: -4, stop: -1, num: 7}
-
+  delta: 0.2
+  l2: 1.0e-08
+  rho_grid:
+    type: logspace
+    start: -4
+    stop: -1
+    num: 7
 solver:
   preference: MOSEK
   strict: false
-
-methods: [full_cvxpy, dualcore_cvxpy, p2l_cvxpy, MRO-CVX-same-rho, pafo]
-
+methods:
+- full_cvxpy
+- dualcore_cvxpy
+- p2l_cvxpy
+- MRO-CVX-same-rho
+- pafo
 hyperparameters:
   coreset_ratio: 0.15
   mro:
     selected_main_ratio: 0.15
-    k_ratios: [0.01, 0.025, 0.05, 0.10, 0.15, 0.25, 0.50]
+    k_ratios:
+    - 0.01
+    - 0.025
+    - 0.05
+    - 0.1
+    - 0.15
+    - 0.25
+    - 0.5
     include_k_full_sanity: true
     use_adjusted_rho: false
     kmeans_n_init: 10
@@ -44,26 +55,16 @@ hyperparameters:
     include_clustering_time_in_total: true
   tau_score: 0.04
   score_mode: huber_loss
-
   pafo_variant: selected_prefix_preferent
-  pafo_batching: residual_budget
+  pafo_batching: oracle_residual_budget_safe_prefix
   residual_budget:
     target_residual_fraction: 0.24
-    min_shock_fraction: 0.18
-    allow_uncertified_growth: false
-    min_batch_if_certified: 1
     max_batch_absolute: null
-    max_batch_fraction_remaining: null
-    shock_clip_eps: 1.0e-12
-  shock_fraction: 0.2
-  adaptive_c_sigma: 0.5
-  adaptive_s_min: 0.12
-  adaptive_s_max: 0.25
-  eta_grow: 2.0
+    numerical_eps: 1.0e-12
+    invariant_tolerance: 1.0e-09
   J_max: 10000
   residual_check_every: 1
   stop_rule: max
-
   p2l_add_batch: 1024
   K_inner: 200
   step_scale: 0.6
@@ -75,21 +76,11 @@ hyperparameters:
   final_adam_lr: 0.001
   final_adam_lr_decay: 0.0
   final_lbfgs_maxiter: 50
-  final_lbfgs_ftol: 1.0e-9
-  final_lbfgs_gtol: 1.0e-6
-
+  final_lbfgs_ftol: 1.0e-09
+  final_lbfgs_gtol: 1.0e-06
   warm_start_mode: zero
-
   pafo_tau_floor: 1.0e-12
-  batch_cap_init: 512
-  max_batch_absolute: 2048
-  max_batch_fraction_of_T: 1.0
   bootstrap_outer_iters: 1
   bootstrap_batch: 512
   bootstrap_min_T: 512
   bootstrap_strategy: top_prefix
-
-  trust_eta_low: 0.25
-  trust_eta_high: 0.75
-  trust_shrink: 0.5
-  trust_grow: 1.5
