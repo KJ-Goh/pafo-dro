@@ -913,6 +913,13 @@ def p2l_projected_trust_region_batch_polished_T_only(
     residual_budget_max_batch_absolute: int | None = None,
     residual_budget_max_batch_fraction_remaining: float | None = None,
     residual_budget_shock_clip_eps: float = 1e-12,
+    oracle_safe_initial_selected_size: int = 512,
+    oracle_safe_initial_selection_strategy: str = "fixed_prefix",
+    oracle_safe_residual_policy: str = "direct_gamma",
+    oracle_safe_correction_residual_fraction: float = 0.01,
+    oracle_safe_target_growth_batch: int = 128,
+    oracle_safe_residual_schedule: str = "constant",
+    oracle_safe_invariant_tolerance: float = 1e-9,
 
 
     eval_full_objective: bool = True,
@@ -1174,10 +1181,25 @@ def p2l_projected_trust_region_batch_polished_T_only(
         theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
         p = soc_oracle_residual(theta, s_T)
         H = selected_history_shock_bound(G_l, g_T_loss)
-        Gamma = float(residual_budget_target_fraction) * G_l
-        sigma = Gamma - p
-        one_point = H / float(T_idx.size + 1)
-        return loss_grads, g_T_loss, p, H, Gamma, sigma, one_point
+        return loss_grads, g_T_loss, p, H
+
+    def correction_target(active_size: int) -> float:
+        base = float(oracle_safe_correction_residual_fraction) * G_l
+        if str(oracle_safe_residual_schedule).lower() == "inverse_sqrt_active":
+            return float(base / np.sqrt(max(1, int(active_size))))
+        return float(base)
+
+    def residual_band_after_correction(epsilon: float, H: float, active_size: int, violator_count: int) -> tuple[float, int]:
+        if str(oracle_safe_residual_policy).lower() == "direct_gamma":
+            return float(residual_budget_target_fraction) * G_l, int(max(0, violator_count))
+        target = max(1, int(oracle_safe_target_growth_batch))
+        target = min(target, int(max_add - active_size), int(violator_count))
+        if residual_budget_max_batch_absolute is not None:
+            target = min(target, int(residual_budget_max_batch_absolute))
+        target = max(0, int(target))
+        if target <= 0:
+            return float(epsilon), 0
+        return float(epsilon + float(H) * target / float(active_size + target)), target
 
     def scheduled_shock_fraction(residual: float | None = None) -> float:
         if use_adaptive_stationarity_shock and residual is not None and np.isfinite(residual):
@@ -1188,6 +1210,14 @@ def p2l_projected_trust_region_batch_polished_T_only(
             return float(np.clip(raw, float(shock_fraction_min), float(shock_fraction_max)))
         return float(np.clip(float(shock_fraction), 1e-12, 1.999999))
 
+    if use_oracle_safe_prefix:
+        if str(oracle_safe_initial_selection_strategy).lower() != "fixed_prefix":
+            raise ValueError("oracle_residual_budget_safe_prefix currently requires fixed_prefix initialization.")
+        init_size = min(max(1, int(oracle_safe_initial_selected_size)), N, max_add)
+        init = np.arange(init_size, dtype=int)
+        in_T[init] = True
+        T.extend(init.tolist())
+        stats.batch_sizes.append(int(init_size))
 
     while True:
         stats.outer_iters += 1
@@ -1199,10 +1229,14 @@ def p2l_projected_trust_region_batch_polished_T_only(
         if use_gradient_shock and len(T) > 0:
             T_gate = np.array(T, dtype=int)
             if use_oracle_safe_prefix:
-                loss_grads_T, g_T_loss, residual, H_k, target_residual_band, sigma_k, one_point_required = oracle_quantities(T_gate)
+                loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_gate)
+                correction_epsilon = correction_target(T_gate.size)
+                target_residual_band = float("nan")
+                sigma_k = float("nan")
+                one_point_required = float("nan")
                 residual_pre = float(residual)
-                gate_threshold = float(target_residual_band - one_point_required)
-                current_shock_fraction = float(sigma_k / max(G_l, 1e-12))
+                gate_threshold = correction_epsilon
+                current_shock_fraction = float("nan")
             else:
                 gw_full, glam_full = dro_minibatch_subgrad(X[T_gate], y[T_gate], w, lam, kappa, rho)
                 theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
@@ -1221,8 +1255,9 @@ def p2l_projected_trust_region_batch_polished_T_only(
             t0 = time.perf_counter()
             while steps_done <= max_steps:
                 if use_oracle_safe_prefix:
-                    loss_grads_T, g_T_loss, residual, H_k, target_residual_band, sigma_k, one_point_required = oracle_quantities(T_gate)
-                    gate_threshold = float(target_residual_band - one_point_required)
+                    loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_gate)
+                    correction_epsilon = correction_target(T_gate.size)
+                    gate_threshold = correction_epsilon
                 else:
                     gw_full, glam_full = dro_minibatch_subgrad(X[T_gate], y[T_gate], w, lam, kappa, rho)
                     theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
@@ -1232,7 +1267,7 @@ def p2l_projected_trust_region_batch_polished_T_only(
                     current_shock_fraction = scheduled_shock_fraction(residual)
                     sigma_k = current_shock_fraction * G_l
                     gate_threshold = float(eta_grow) * sigma_k
-                if (sigma_k >= one_point_required if use_oracle_safe_prefix else residual <= gate_threshold):
+                if (residual <= correction_epsilon if use_oracle_safe_prefix else residual <= gate_threshold):
                     break
                 if steps_done >= max_steps:
                     break
@@ -1248,16 +1283,21 @@ def p2l_projected_trust_region_batch_polished_T_only(
             stats.solve_time += time.perf_counter() - t0
             stats.solve_calls += 1
             if use_oracle_safe_prefix:
-                loss_grads_T, g_T_loss, residual, H_k, target_residual_band, sigma_k, one_point_required = oracle_quantities(T_gate)
-                current_shock_fraction = float(sigma_k / max(G_l, 1e-12))
+                loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_gate)
+                correction_epsilon = correction_target(T_gate.size)
+                current_shock_fraction = float("nan")
             elif use_residual_budget:
                 sigma_k = max(0.0, float(target_residual_band) - float(residual))
                 current_shock_fraction = float(sigma_k / max(G_l, 1e-12))
             residual_values.append(float(residual))
             inner_steps_used.append(int(steps_done))
-            gate_satisfied = bool(sigma_k >= one_point_required) if use_oracle_safe_prefix else bool(residual <= gate_threshold)
+            gate_satisfied = bool(residual <= correction_epsilon) if use_oracle_safe_prefix else bool(residual <= gate_threshold)
             if not gate_satisfied:
                 gate_failures += 1
+                if use_oracle_safe_prefix:
+                    termination_reason = "inner_correction_failed"
+                    certified_run = False
+                    break
             cached_sl = None
 
         if (cached_sl is None) or (outer_iter % slack_check_every == 0):
@@ -1303,6 +1343,14 @@ def p2l_projected_trust_region_batch_polished_T_only(
                     keep = rem_sl_sorted > float(tau)
                     rem_idx_sorted = rem_idx_sorted[keep]
                     rem_sl_sorted = rem_sl_sorted[keep]
+                    target_residual_band, target_growth_batch = residual_band_after_correction(
+                        correction_epsilon,
+                        H_k,
+                        len(T),
+                        int(rem_idx_sorted.size),
+                    )
+                    sigma_k = float(target_residual_band) - float(residual)
+                    one_point_required = H_k / float(len(T) + 1)
                     cap_theory = certified_safe_prefix_cap(
                         len(T),
                         int(rem_idx_sorted.size),
@@ -1313,12 +1361,12 @@ def p2l_projected_trust_region_batch_polished_T_only(
                     chosen_b = min(int(cap_theory), int(max_add - len(T)))
                     if residual_budget_max_batch_absolute is not None:
                         chosen_b = min(chosen_b, int(residual_budget_max_batch_absolute))
-                    if not gate_satisfied and chosen_b <= 0:
+                    if chosen_b <= 0:
                         batch = np.array([], dtype=int)
                         mean_T_slack = 0.0
                         target_delta = 0.0
                         chosen_delta = 0.0
-                        termination_reason = "optimization_failure_no_certified_growth"
+                        termination_reason = "invalid_configuration"
                         break
                 elif use_residual_budget:
                     if not gate_satisfied and not bool(residual_budget_allow_uncertified_growth):
@@ -1374,7 +1422,7 @@ def p2l_projected_trust_region_batch_polished_T_only(
                     shock_values.append(shock_hat)
                     if use_oracle_safe_prefix:
                         T_union = np.concatenate([np.array(T, dtype=int), batch.astype(int)])
-                        _, _, next_residual, _, _, _, _ = oracle_quantities(T_union)
+                        _, _, next_residual, _ = oracle_quantities(T_union)
             else:
                 batch, mean_T_slack, target_delta, chosen_delta = choose_selected_prefix_batch(cached_sl, batch_cap)
 

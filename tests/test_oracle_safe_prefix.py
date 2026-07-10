@@ -116,6 +116,64 @@ class OracleSafePrefixSmokeTests(unittest.TestCase):
         self.assertGreaterEqual(T.size, 1)
         self.assertTrue(hasattr(stats, "adaptive_trace"))
 
+    def test_logistic_tau_above_log2_still_has_fixed_initial_set(self):
+        from pafo_dro.kernels import logistic
+
+        X = np.array([[2.0, 0.0], [1.0, 0.2], [-1.5, 0.1], [-2.0, -0.2], [0.3, 1.0], [-0.2, -1.0]])
+        y = np.array([1.0, 1.0, -1.0, -1.0, 1.0, -1.0])
+        _, _, T, _, stats = logistic.p2l_projected_trust_region_logistic(
+            X,
+            y,
+            kappa=0.5,
+            rho=0.01,
+            tau=0.70,
+            max_add=6,
+            K_inner=1,
+            eta0=0.05,
+            final_polish_steps=0,
+            ray_polish=False,
+            warm_start_mode="zero",
+            pafo_batching="oracle_residual_budget_safe_prefix",
+            oracle_safe_initial_selected_size=2,
+            oracle_safe_residual_policy="correction_target_plus_growth",
+            oracle_safe_correction_residual_fraction=1.0,
+            oracle_safe_target_growth_batch=1,
+            J_max=1,
+            residual_check_every=1,
+            stop_rule="max",
+        )
+        self.assertGreaterEqual(T.size, 2)
+        self.assertNotEqual(getattr(stats, "termination_reason", ""), "empty_active_set")
+
+    def test_svm_tight_correction_target_runs_inner_steps_before_growth(self):
+        from pafo_dro.kernels import svm
+
+        X = np.array([[2.0, 0.0], [1.0, 0.2], [-1.5, 0.1], [-2.0, -0.2], [0.3, 1.0], [-0.2, -1.0]])
+        y = np.array([1.0, 1.0, -1.0, -1.0, 1.0, -1.0])
+        _, _, T, _, stats = svm.p2l_projected_trust_region_batch_polished_T_only(
+            X,
+            y,
+            kappa=0.5,
+            rho=0.01,
+            tau=0.05,
+            max_add=6,
+            K_inner=1,
+            eta0=0.05,
+            inner_batch_size=2,
+            do_polish=False,
+            polish_steps=0,
+            pafo_batching="oracle_residual_budget_safe_prefix",
+            oracle_safe_initial_selected_size=2,
+            oracle_safe_residual_policy="correction_target_plus_growth",
+            oracle_safe_correction_residual_fraction=0.01,
+            oracle_safe_target_growth_batch=1,
+            J_max=4,
+            residual_check_every=1,
+            stop_rule="max",
+        )
+        self.assertGreaterEqual(T.size, 2)
+        self.assertGreaterEqual(getattr(stats, "avg_inner_steps", 0.0), 1.0)
+
     def test_regression_certified_modes_smoke(self):
         from pafo_dro.kernels import eps_regression, huber_regression
 
@@ -146,6 +204,35 @@ class OracleSafePrefixSmokeTests(unittest.TestCase):
             self.assertTrue(np.isfinite(obj))
             self.assertGreaterEqual(T.size, 1)
             self.assertTrue(hasattr(stats, "adaptive_trace"))
+
+    def test_regression_tight_correction_target_runs_inner_steps(self):
+        from pafo_dro.kernels import huber_regression
+
+        X = np.array([[0.0], [1.0], [2.0], [3.0], [4.0], [5.0]], dtype=float)
+        y = np.array([0.0, 1.1, 1.9, 3.2, 4.1, 5.2], dtype=float)
+        _, _, T, _, stats = huber_regression.p2l_gradient_trust_region_score(
+            X,
+            y,
+            rho=0.01,
+            delta=1.0,
+            tau_score=0.01,
+            max_add=6,
+            K_inner=1,
+            step_scale=0.1,
+            inner_batch_size=2,
+            final_polish_steps=0,
+            warm_start_mode="zero",
+            pafo_batching="oracle_residual_budget_safe_prefix",
+            oracle_safe_initial_selected_size=2,
+            oracle_safe_residual_policy="correction_target_plus_growth",
+            oracle_safe_correction_residual_fraction=0.01,
+            oracle_safe_target_growth_batch=1,
+            J_max=4,
+            residual_check_every=1,
+            stop_rule="max",
+        )
+        self.assertGreaterEqual(T.size, 2)
+        self.assertGreaterEqual(getattr(stats, "avg_inner_steps", 0.0), 1.0)
 
 
 if __name__ == "__main__":

@@ -115,8 +115,40 @@ def _scale_grid(value: Any) -> list[float]:
     return [float(x) for x in value]
 
 
+def _huber_loss_value(abs_residual: float, delta: float) -> float:
+    r = float(abs_residual)
+    d = float(delta)
+    if r <= d:
+        return 0.5 * r * r
+    return d * r - 0.5 * d * d
+
+
+def _derive_tau(hp: dict[str, Any], default: float, *, task: str, delta: float | None = None) -> float:
+    policy = hp.get("tau_policy", {}) or {}
+    kind = str(policy.get("type", "")).lower()
+    if not kind:
+        return float(default)
+    if kind == "logistic_margin":
+        margin = float(policy["minimum_margin"])
+        if margin <= 0.0:
+            raise ValueError("logistic_margin tau_policy requires a positive minimum_margin.")
+        return float(np.log1p(np.exp(-margin)))
+    if kind == "robust_slack":
+        return float(policy["maximum_acceptable_slack"])
+    if kind == "max_absolute_residual":
+        if delta is None:
+            raise ValueError("max_absolute_residual tau_policy requires a task delta.")
+        r_max = float(policy["maximum_absolute_residual"])
+        if task == "eps_regression":
+            return float(max(0.0, r_max - float(delta)))
+        if task == "huber_regression":
+            return _huber_loss_value(r_max, float(delta))
+    raise ValueError(f"Unsupported tau_policy for {task}: {kind}")
+
+
 def _residual_budget_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
     nested = hp.get("residual_budget", {}) or {}
+    oracle = hp.get("oracle_safe_prefix", {}) or {}
     return {
         "residual_budget_target_fraction": hp.get("residual_budget_target_fraction", nested.get("target_residual_fraction", 0.35)),
         "residual_budget_min_shock_fraction": hp.get("residual_budget_min_shock_fraction", nested.get("min_shock_fraction", 0.03)),
@@ -125,6 +157,13 @@ def _residual_budget_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
         "residual_budget_max_batch_absolute": hp.get("residual_budget_max_batch_absolute", nested.get("max_batch_absolute", None)),
         "residual_budget_max_batch_fraction_remaining": hp.get("residual_budget_max_batch_fraction_remaining", nested.get("max_batch_fraction_remaining", None)),
         "residual_budget_shock_clip_eps": hp.get("residual_budget_shock_clip_eps", nested.get("numerical_eps", nested.get("shock_clip_eps", 1e-12))),
+        "oracle_safe_initial_selected_size": oracle.get("initial_selected_size", hp.get("bootstrap_batch", 512)),
+        "oracle_safe_initial_selection_strategy": oracle.get("initial_selection_strategy", "fixed_prefix"),
+        "oracle_safe_residual_policy": oracle.get("residual_policy", "direct_gamma"),
+        "oracle_safe_correction_residual_fraction": oracle.get("correction_residual_fraction", nested.get("target_residual_fraction", 0.35)),
+        "oracle_safe_target_growth_batch": oracle.get("target_growth_batch", hp.get("bootstrap_batch", 512)),
+        "oracle_safe_residual_schedule": oracle.get("residual_schedule", "constant"),
+        "oracle_safe_invariant_tolerance": oracle.get("invariant_tolerance", nested.get("invariant_tolerance", 1e-9)),
     }
 
 
@@ -396,8 +435,9 @@ class SVMAdapter(BaseModelAdapter):
         if method == "pafo":
             _validate_selected_prefix_preferent(hp)
             proj_max_add = hp.get("proj_max_add") or data.n_train
+            tau_pafo = _derive_tau(hp, hp.get("tau", 1e-2), task="svm")
             w, lam, T, obj, stats = self.module.p2l_projected_trust_region_batch_polished_T_only(
-                data.X_train, data.y_train, kappa=kappa, rho=rho, tau=hp.get("tau", 1e-2),
+                data.X_train, data.y_train, kappa=kappa, rho=rho, tau=tau_pafo,
                 max_add=proj_max_add, seed=seed,
                 stop_quantile=hp.get("stop_quantile", 0.995),
                 add_batch=hp.get("pafo_add_batch", 10),
@@ -547,9 +587,10 @@ class LogisticAdapter(BaseModelAdapter):
 
         if method == "pafo":
             _validate_selected_prefix_preferent(hp)
+            tau_pafo = _derive_tau(hp, hp.get("tau", 1e-3), task="logistic")
             w, lam, T, obj, stats = self.module.p2l_projected_trust_region_logistic(
                 data.X_train, data.y_train, kappa, rho, seed=seed,
-                tau=hp.get("tau", 1e-3), stop_quantile=hp.get("stop_quantile", 0.995),
+                tau=tau_pafo, stop_quantile=hp.get("stop_quantile", 0.995),
                 max_add=max_add, max_active_ratio=max_active_ratio,
                 score_mode=hp.get("logit_score_mode", "branch_grad"),
                 K_inner=hp.get("K_inner", 30), eta0=hp.get("eta0", 0.25),
@@ -686,9 +727,10 @@ class RegressionAdapter(BaseModelAdapter):
             _validate_selected_prefix_preferent(hp)
             early_stop_every_default = None if self.key == "eps_regression" else 20
             early_stop_patience_default = 0 if self.key == "eps_regression" else 2
+            tau_pafo = _derive_tau(hp, hp.get("tau_score", 1.0), task=self.key, delta=delta)
             beta, bias, T, obj, stats = self.module.p2l_gradient_trust_region_score(
                 data.X_train, data.y_train, rho=rho, delta=delta,
-                tau_score=hp.get("tau_score", 1.0),
+                tau_score=tau_pafo,
                 score_mode=hp.get("score_mode", "abs_residual"),
                 stop_quantile=hp.get("stop_quantile", 0.995),
                 max_add=hp.get("max_add", data.n_train),

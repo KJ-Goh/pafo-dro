@@ -71,3 +71,14 @@ hyperparameters:
   bootstrap_batch: 768
   bootstrap_min_T: 768
   bootstrap_strategy: top_prefix
+  tau_policy:
+    type: robust_slack
+    maximum_acceptable_slack: 0.25
+  oracle_safe_prefix:
+    initial_selected_size: 768
+    initial_selection_strategy: fixed_prefix
+    residual_policy: correction_target_plus_growth
+    correction_residual_fraction: 0.003
+    target_growth_batch: 64
+    residual_schedule: constant
+    invariant_tolerance: 1.0e-09

@@ -70,10 +70,21 @@ hyperparameters:
   pafo_alpha: 0.05
   pafo_tau_floor: 1.0e-12
   bootstrap_outer_iters: 1
-  bootstrap_batch: 360
+  bootstrap_batch: 240
   bootstrap_strategy: top_prefix
   final_polish_steps: 0
   final_polish_batch: 1024
   final_polish_eta0: 0.03
   warm_start_mode: zero
   ray_polish: false
+  tau_policy:
+    type: logistic_margin
+    minimum_margin: 0.05
+  oracle_safe_prefix:
+    initial_selected_size: 240
+    initial_selection_strategy: fixed_prefix
+    residual_policy: correction_target_plus_growth
+    correction_residual_fraction: 0.01
+    target_growth_batch: 128
+    residual_schedule: constant
+    invariant_tolerance: 1.0e-09

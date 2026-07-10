@@ -86,3 +86,14 @@ hyperparameters:
   bootstrap_strategy: top_prefix
   trust_eps: 1.0e-06
   ratio_clip: 10.0
+  tau_policy:
+    type: max_absolute_residual
+    maximum_absolute_residual: 0.4
+  oracle_safe_prefix:
+    initial_selected_size: 512
+    initial_selection_strategy: fixed_prefix
+    residual_policy: correction_target_plus_growth
+    correction_residual_fraction: 0.05
+    target_growth_batch: 128
+    residual_schedule: constant
+    invariant_tolerance: 1.0e-09
