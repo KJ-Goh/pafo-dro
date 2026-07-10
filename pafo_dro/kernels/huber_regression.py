@@ -23,6 +23,13 @@ import matplotlib
 matplotlib.use(os.environ["MPLBACKEND"], force=True)
 import matplotlib.pyplot as plt
 
+from pafo_dro.methods.proximal_bundle import (
+    CallbackBundleTask,
+    ProximalBundleConfig,
+    SelectedObjectiveEvaluation,
+    solve_selected_with_proximal_bundle,
+)
+
 from .gradient_shock import (
     adaptive_shock_fraction,
     apply_engineering_batch_caps,
@@ -1790,6 +1797,8 @@ def p2l_gradient_trust_region_score(
     oracle_safe_target_growth_batch: int = 128,
     oracle_safe_residual_schedule: str = "constant",
     oracle_safe_invariant_tolerance: float = 1e-9,
+    correction_optimizer: str = "projected_subgradient",
+    proximal_bundle_config: dict | None = None,
     debug_print=False,
 ):
     N, d = X.shape
@@ -1822,6 +1831,30 @@ def p2l_gradient_trust_region_score(
     use_residual_budget = batching_mode in ("residual_budget", "residual_budget_splitting")
     use_adaptive_shock = batching_mode in ("adaptive_stationarity_shock", "adaptive_gradient_shock", "adaptive_shock")
     use_gradient_shock = use_oracle_safe_prefix or use_residual_budget or use_adaptive_shock or batching_mode in ("gradient_shock", "stationarity_shock", "gradient_perturbation")
+    correction_optimizer_name = str(correction_optimizer or "projected_subgradient").lower()
+    if correction_optimizer_name not in ("projected_subgradient", "proximal_bundle"):
+        raise ValueError(f"Unknown correction_optimizer: {correction_optimizer}")
+    use_proximal_bundle = correction_optimizer_name == "proximal_bundle"
+    if use_proximal_bundle and not use_oracle_safe_prefix:
+        raise ValueError("proximal_bundle correction requires oracle_residual_budget_safe_prefix batching.")
+    bundle_config = ProximalBundleConfig.from_dict(proximal_bundle_config)
+    bundle_state = None
+    bundle_serious_steps = 0
+    bundle_null_steps = 0
+    bundle_iterations = 0
+    bundle_master_iterations = 0
+    bundle_exact_evals = 0
+    bundle_transport_cuts = 0
+    bundle_transport_evals = 0
+    bundle_master_failures = 0
+    bundle_oracle_gate_stalls = 0
+    bundle_last_gap = float("nan")
+    bundle_last_model_error = float("nan")
+    bundle_last_displacement = float("nan")
+    bundle_selected_eval_time = 0.0
+    bundle_master_time = 0.0
+    bundle_transport_time = 0.0
+    bundle_projection_time = 0.0
     if use_oracle_safe_prefix:
         if str(stop_rule).lower() not in ("max", "p2l", "preferent"):
             raise ValueError("oracle_residual_budget_safe_prefix requires stop_rule='max'.")
@@ -1866,6 +1899,50 @@ def p2l_gradient_trust_region_score(
         p = unconstrained_oracle_residual(s_T)
         H = selected_history_shock_bound(G_l, g_T_loss)
         return loss_grads, g_T_loss, p, H
+
+    def bundle_regularizer(theta_eval: np.ndarray) -> tuple[float, np.ndarray]:
+        beta_eval, _ = unpack(theta_eval)
+        radius = np.sqrt(float(np.dot(beta_eval, beta_eval)) + 1.0)
+        value = float(rho) * float(delta) * radius + 0.5 * float(l2) * float(np.dot(beta_eval, beta_eval))
+        grad_beta = float(rho) * float(delta) * beta_eval / radius
+        if l2 > 0:
+            grad_beta = grad_beta + float(l2) * beta_eval
+        return value, pack(grad_beta, 0.0)
+
+    def bundle_mean_loss_components(theta_eval: np.ndarray, idx: np.ndarray) -> tuple[float, np.ndarray]:
+        beta_eval, bias_eval = unpack(theta_eval)
+        losses = per_sample_huber_losses(X[idx], y[idx], beta_eval, bias_eval, delta)
+        loss_grads = per_sample_huber_subgradients(X[idx], y[idx], beta_eval, bias_eval, delta)
+        return float(np.mean(losses)), np.mean(loss_grads, axis=0)
+
+    def bundle_selected_objective(theta_eval: np.ndarray, idx: np.ndarray) -> SelectedObjectiveEvaluation:
+        theta_eval = np.asarray(theta_eval, dtype=np.float64).reshape(-1)
+        reg_value, reg_grad = bundle_regularizer(theta_eval)
+        mean_loss, mean_loss_grad = bundle_mean_loss_components(theta_eval, idx)
+        return SelectedObjectiveEvaluation(
+            theta=theta_eval,
+            objective_value=float(reg_value + mean_loss),
+            full_subgradient=reg_grad + mean_loss_grad,
+            regularizer_value=reg_value,
+            regularizer_subgradient=reg_grad,
+            mean_selected_loss=mean_loss,
+            mean_selected_loss_subgradient=mean_loss_grad,
+        )
+
+    def bundle_oracle_residual(theta_eval: np.ndarray, idx: np.ndarray) -> float:
+        reg_value, reg_grad = bundle_regularizer(theta_eval)
+        del reg_value
+        mean_loss, mean_loss_grad = bundle_mean_loss_components(theta_eval, idx)
+        del mean_loss
+        return float(unconstrained_oracle_residual(reg_grad + mean_loss_grad))
+
+    bundle_task = CallbackBundleTask(
+        dimension=d + 1,
+        evaluate_selected_objective_fn=bundle_selected_objective,
+        evaluate_mean_loss_components_fn=bundle_mean_loss_components,
+        project_fn=lambda z: np.asarray(z, dtype=np.float64).reshape(-1),
+        oracle_residual_fn=bundle_oracle_residual,
+    )
 
     def correction_target(active_size: int) -> float:
         base = float(oracle_safe_correction_residual_fraction) * G_l
@@ -1922,40 +1999,84 @@ def p2l_gradient_trust_region_score(
                 target_residual_band = float(residual_budget_target_fraction) * G_l if use_residual_budget else float("nan")
                 min_shock_budget = float(residual_budget_min_shock_fraction) * G_l if use_residual_budget else 0.0
                 gate_threshold = max(0.0, target_residual_band - min_shock_budget) if use_residual_budget else float(eta_grow) * sigma_k
-            max_steps = int(K_inner if J_max is None else J_max)
-            check_every = max(1, int(residual_check_every))
+            max_steps = int(bundle_config.max_bundle_iterations) if (use_proximal_bundle and use_oracle_safe_prefix) else int(K_inner if J_max is None else J_max)
             steps_done = 0
-            t_gate = time.perf_counter()
-            while steps_done <= max_steps:
-                if use_oracle_safe_prefix:
-                    loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_gate)
-                    correction_epsilon = correction_target(T_gate.size)
-                    gate_threshold = correction_epsilon
-                else:
-                    gb, gbias = robust_linreg_grad(X[T_gate], y[T_gate], beta, bias, rho, delta, l2=l2)
-                    residual = float(np.linalg.norm(pack(gb, gbias)))
-                if (residual <= correction_epsilon if use_oracle_safe_prefix else residual <= gate_threshold):
-                    break
-                if steps_done >= max_steps:
-                    break
-                take = min(check_every, max_steps - steps_done)
-                beta, bias = gradient_steps_on_T(
-                    X, y,
-                    T_idx=T_gate,
-                    beta=beta,
-                    bias=bias,
-                    rho=rho,
-                    delta=delta,
-                    steps=take,
-                    l2=l2,
-                    step_scale=step_scale,
-                    inner_batch_size=inner_batch_size,
-                    rng=rng,
-                    L_est=L_est,
+            if use_proximal_bundle and use_oracle_safe_prefix:
+                theta0 = pack(beta, bias)
+                correction = solve_selected_with_proximal_bundle(
+                    bundle_task,
+                    T_gate,
+                    theta0,
+                    bundle_state,
+                    correction_epsilon,
+                    bundle_config,
+                    outer_iter=outer_iter,
                 )
-                steps_done += int(take)
-            stats.solve_time += time.perf_counter() - t_gate
-            stats.solve_calls += 1
+                bundle_state = correction.bundle_state
+                beta, bias = unpack(correction.theta)
+                steps_done = int(correction.bundle_iterations)
+                stats.solve_time += float(sum(correction.timing.values()))
+                bundle_selected_eval_time += float(correction.timing.get("selected_eval_time", 0.0))
+                bundle_master_time += float(correction.timing.get("master_time", 0.0))
+                bundle_transport_time += float(correction.timing.get("transport_time", 0.0))
+                bundle_projection_time += float(correction.timing.get("projection_time", 0.0))
+                stats.solve_calls += 1
+                bundle_serious_steps += int(correction.serious_steps)
+                bundle_null_steps += int(correction.null_steps)
+                bundle_iterations += int(correction.bundle_iterations)
+                bundle_master_iterations += int(correction.total_master_iterations)
+                bundle_exact_evals += int(correction.exact_selected_oracle_evaluations)
+                bundle_transport_cuts += int(correction.trace_rows[-1].get("transported_cut_count", 0)) if correction.trace_rows else 0
+                bundle_transport_evals += int(correction.trace_rows[-1].get("transport_batch_evaluations", 0)) if correction.trace_rows else 0
+                bundle_last_gap = float(correction.last_master_gap)
+                bundle_last_model_error = float(correction.last_model_error)
+                bundle_last_displacement = float(correction.last_displacement_norm)
+                adaptive_trace.extend(correction.trace_rows)
+                if correction.status == "master_solve_failed":
+                    bundle_master_failures += 1
+                if correction.status == "oracle_gate_stalled":
+                    bundle_oracle_gate_stalls += 1
+                if correction.status != "correction_target_satisfied":
+                    residual = float(correction.oracle_residual_final)
+                    residual_values.append(float(residual))
+                    inner_steps_used.append(int(steps_done))
+                    gate_failures += 1
+                    termination_reason = correction.status
+                    certified_run = False
+                    break
+            else:
+                check_every = max(1, int(residual_check_every))
+                t_gate = time.perf_counter()
+                while steps_done <= max_steps:
+                    if use_oracle_safe_prefix:
+                        loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_gate)
+                        correction_epsilon = correction_target(T_gate.size)
+                        gate_threshold = correction_epsilon
+                    else:
+                        gb, gbias = robust_linreg_grad(X[T_gate], y[T_gate], beta, bias, rho, delta, l2=l2)
+                        residual = float(np.linalg.norm(pack(gb, gbias)))
+                    if (residual <= correction_epsilon if use_oracle_safe_prefix else residual <= gate_threshold):
+                        break
+                    if steps_done >= max_steps:
+                        break
+                    take = min(check_every, max_steps - steps_done)
+                    beta, bias = gradient_steps_on_T(
+                        X, y,
+                        T_idx=T_gate,
+                        beta=beta,
+                        bias=bias,
+                        rho=rho,
+                        delta=delta,
+                        steps=take,
+                        l2=l2,
+                        step_scale=step_scale,
+                        inner_batch_size=inner_batch_size,
+                        rng=rng,
+                        L_est=L_est,
+                    )
+                    steps_done += int(take)
+                stats.solve_time += time.perf_counter() - t_gate
+                stats.solve_calls += 1
             if use_oracle_safe_prefix:
                 loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_gate)
                 correction_epsilon = correction_target(T_gate.size)
@@ -2526,6 +2647,25 @@ def p2l_gradient_trust_region_score(
     stats.termination_reason = termination_reason
     stats.p2l_stop_satisfied = bool(p2l_stop_satisfied)
     stats.certified_run = bool(certified_run)
+    stats.correction_optimizer = correction_optimizer_name
+    stats.proximal_eta = float(bundle_config.proximal_eta) if use_proximal_bundle else float("nan")
+    stats.bundle_serious_steps = int(bundle_serious_steps)
+    stats.bundle_null_steps = int(bundle_null_steps)
+    stats.bundle_iterations = int(bundle_iterations)
+    stats.bundle_master_iterations = int(bundle_master_iterations)
+    stats.bundle_exact_selected_evaluations = int(bundle_exact_evals)
+    stats.bundle_transport_cuts = int(bundle_transport_cuts)
+    stats.bundle_transport_evaluations = int(bundle_transport_evals)
+    stats.bundle_master_failures = int(bundle_master_failures)
+    stats.bundle_oracle_gate_stalls = int(bundle_oracle_gate_stalls)
+    stats.bundle_final_size = int(len(bundle_state.cuts)) if bundle_state is not None else 0
+    stats.bundle_last_master_gap = float(bundle_last_gap)
+    stats.bundle_last_model_error = float(bundle_last_model_error)
+    stats.bundle_last_displacement_norm = float(bundle_last_displacement)
+    stats.bundle_selected_eval_time = float(bundle_selected_eval_time)
+    stats.bundle_master_time = float(bundle_master_time)
+    stats.bundle_transport_time = float(bundle_transport_time)
+    stats.bundle_projection_time = float(bundle_projection_time)
 
     obj_full = robust_linreg_objective(X, y, beta, bias, rho, delta, l2=l2)
     stats.total_time = time.perf_counter() - t_total0

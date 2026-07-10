@@ -10,6 +10,13 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+from pafo_dro.methods.proximal_bundle import (
+    CallbackBundleTask,
+    ProximalBundleConfig,
+    SelectedObjectiveEvaluation,
+    solve_selected_with_proximal_bundle,
+)
+
 from .gradient_shock import (
     adaptive_shock_fraction,
     apply_engineering_batch_caps,
@@ -920,6 +927,8 @@ def p2l_projected_trust_region_batch_polished_T_only(
     oracle_safe_target_growth_batch: int = 128,
     oracle_safe_residual_schedule: str = "constant",
     oracle_safe_invariant_tolerance: float = 1e-9,
+    correction_optimizer: str = "projected_subgradient",
+    proximal_bundle_config: dict | None = None,
 
 
     eval_full_objective: bool = True,
@@ -1022,6 +1031,30 @@ def p2l_projected_trust_region_batch_polished_T_only(
     use_residual_budget = batching_mode in ("residual_budget", "residual_budget_splitting")
     use_adaptive_stationarity_shock = batching_mode in ("adaptive_stationarity_shock", "adaptive_gradient_shock", "adaptive_shock")
     use_gradient_shock = use_oracle_safe_prefix or use_residual_budget or use_adaptive_stationarity_shock or batching_mode in ("gradient_shock", "stationarity_shock", "gradient_perturbation")
+    correction_optimizer_name = str(correction_optimizer or "projected_subgradient").lower()
+    if correction_optimizer_name not in ("projected_subgradient", "proximal_bundle"):
+        raise ValueError(f"Unknown correction_optimizer: {correction_optimizer}")
+    use_proximal_bundle = correction_optimizer_name == "proximal_bundle"
+    if use_proximal_bundle and not use_oracle_safe_prefix:
+        raise ValueError("proximal_bundle correction requires oracle_residual_budget_safe_prefix batching.")
+    bundle_config = ProximalBundleConfig.from_dict(proximal_bundle_config)
+    bundle_state = None
+    bundle_serious_steps = 0
+    bundle_null_steps = 0
+    bundle_iterations = 0
+    bundle_master_iterations = 0
+    bundle_exact_evals = 0
+    bundle_transport_cuts = 0
+    bundle_transport_evals = 0
+    bundle_master_failures = 0
+    bundle_oracle_gate_stalls = 0
+    bundle_last_gap = float("nan")
+    bundle_last_model_error = float("nan")
+    bundle_last_displacement = float("nan")
+    bundle_selected_eval_time = 0.0
+    bundle_master_time = 0.0
+    bundle_transport_time = 0.0
+    bundle_projection_time = 0.0
     if use_oracle_safe_prefix:
         if str(stop_rule).lower() not in ("max", "p2l", "preferent"):
             raise ValueError("oracle_residual_budget_safe_prefix requires stop_rule='max'.")
@@ -1183,6 +1216,46 @@ def p2l_projected_trust_region_batch_polished_T_only(
         H = selected_history_shock_bound(G_l, g_T_loss)
         return loss_grads, g_T_loss, p, H
 
+    def bundle_mean_loss_components(theta_eval: np.ndarray, idx: np.ndarray) -> tuple[float, np.ndarray]:
+        theta_eval = svm_project_theta(theta_eval, d)
+        w_eval = theta_eval[:d]
+        lam_eval = float(theta_eval[d])
+        losses = dro_slack_all_with_robust(X[idx], y[idx], w_eval, lam_eval, kappa)
+        loss_grads = dro_per_sample_loss_subgradients(X[idx], y[idx], w_eval, lam_eval, kappa)
+        return float(np.mean(losses)), np.mean(loss_grads, axis=0)
+
+    def bundle_selected_objective(theta_eval: np.ndarray, idx: np.ndarray) -> SelectedObjectiveEvaluation:
+        theta_eval = svm_project_theta(theta_eval, d)
+        mean_loss, mean_loss_grad = bundle_mean_loss_components(theta_eval, idx)
+        reg_grad = np.zeros(d + 1, dtype=np.float64)
+        reg_grad[-1] = float(rho)
+        reg_value = float(rho * float(theta_eval[d]))
+        return SelectedObjectiveEvaluation(
+            theta=theta_eval,
+            objective_value=float(reg_value + mean_loss),
+            full_subgradient=reg_grad + mean_loss_grad,
+            regularizer_value=reg_value,
+            regularizer_subgradient=reg_grad,
+            mean_selected_loss=mean_loss,
+            mean_selected_loss_subgradient=mean_loss_grad,
+        )
+
+    def bundle_oracle_residual(theta_eval: np.ndarray, idx: np.ndarray) -> float:
+        theta_eval = svm_project_theta(theta_eval, d)
+        loss_grads = dro_per_sample_loss_subgradients(X[idx], y[idx], theta_eval[:d], float(theta_eval[d]), kappa)
+        g_T_loss = np.mean(loss_grads, axis=0)
+        g_r = np.zeros(d + 1, dtype=np.float64)
+        g_r[-1] = float(rho)
+        return float(soc_oracle_residual(theta_eval, g_r + g_T_loss))
+
+    bundle_task = CallbackBundleTask(
+        dimension=d + 1,
+        evaluate_selected_objective_fn=bundle_selected_objective,
+        evaluate_mean_loss_components_fn=bundle_mean_loss_components,
+        project_fn=lambda z: svm_project_theta(z, d),
+        oracle_residual_fn=bundle_oracle_residual,
+    )
+
     def correction_target(active_size: int) -> float:
         base = float(oracle_safe_correction_residual_fraction) * G_l
         if str(oracle_safe_residual_schedule).lower() == "inverse_sqrt_active":
@@ -1249,39 +1322,85 @@ def p2l_projected_trust_region_batch_polished_T_only(
                 min_shock_budget = float(residual_budget_min_shock_fraction) * G_l if use_residual_budget else 0.0
                 gate_threshold = max(0.0, target_residual_band - min_shock_budget) if use_residual_budget else float(eta_grow) * sigma_k
             residual_pre = float(residual)
-            max_steps = int(K_fixed if J_max is None else J_max)
-            check_every = max(1, int(residual_check_every))
+            max_steps = int(bundle_config.max_bundle_iterations) if (use_proximal_bundle and use_oracle_safe_prefix) else int(K_fixed if J_max is None else J_max)
             steps_done = 0
-            t0 = time.perf_counter()
-            while steps_done <= max_steps:
-                if use_oracle_safe_prefix:
-                    loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_gate)
-                    correction_epsilon = correction_target(T_gate.size)
-                    gate_threshold = correction_epsilon
-                else:
-                    gw_full, glam_full = dro_minibatch_subgrad(X[T_gate], y[T_gate], w, lam, kappa, rho)
-                    theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
-                    grad = np.concatenate([gw_full, np.array([glam_full], dtype=np.float64)])
-                    residual = projected_gradient_residual(theta, grad, current_eta(), lambda z: svm_project_theta(z, d))
-                if not use_oracle_safe_prefix and not use_adaptive_stationarity_shock and not use_residual_budget:
-                    current_shock_fraction = scheduled_shock_fraction(residual)
-                    sigma_k = current_shock_fraction * G_l
-                    gate_threshold = float(eta_grow) * sigma_k
-                if (residual <= correction_epsilon if use_oracle_safe_prefix else residual <= gate_threshold):
+            if use_proximal_bundle and use_oracle_safe_prefix:
+                theta0 = np.concatenate([w, np.array([lam], dtype=np.float64)])
+                correction = solve_selected_with_proximal_bundle(
+                    bundle_task,
+                    T_gate,
+                    theta0,
+                    bundle_state,
+                    correction_epsilon,
+                    bundle_config,
+                    outer_iter=outer_iter,
+                )
+                bundle_state = correction.bundle_state
+                theta_new = svm_project_theta(correction.theta, d)
+                w = theta_new[:d].copy()
+                lam = float(theta_new[d])
+                steps_done = int(correction.bundle_iterations)
+                stats.solve_time += float(sum(correction.timing.values()))
+                bundle_selected_eval_time += float(correction.timing.get("selected_eval_time", 0.0))
+                bundle_master_time += float(correction.timing.get("master_time", 0.0))
+                bundle_transport_time += float(correction.timing.get("transport_time", 0.0))
+                bundle_projection_time += float(correction.timing.get("projection_time", 0.0))
+                stats.solve_calls += 1
+                bundle_serious_steps += int(correction.serious_steps)
+                bundle_null_steps += int(correction.null_steps)
+                bundle_iterations += int(correction.bundle_iterations)
+                bundle_master_iterations += int(correction.total_master_iterations)
+                bundle_exact_evals += int(correction.exact_selected_oracle_evaluations)
+                bundle_transport_cuts += int(correction.trace_rows[-1].get("transported_cut_count", 0)) if correction.trace_rows else 0
+                bundle_transport_evals += int(correction.trace_rows[-1].get("transport_batch_evaluations", 0)) if correction.trace_rows else 0
+                bundle_last_gap = float(correction.last_master_gap)
+                bundle_last_model_error = float(correction.last_model_error)
+                bundle_last_displacement = float(correction.last_displacement_norm)
+                adaptive_trace.extend(correction.trace_rows)
+                if correction.status == "master_solve_failed":
+                    bundle_master_failures += 1
+                if correction.status == "oracle_gate_stalled":
+                    bundle_oracle_gate_stalls += 1
+                if correction.status != "correction_target_satisfied":
+                    residual = float(correction.oracle_residual_final)
+                    residual_values.append(float(residual))
+                    inner_steps_used.append(int(steps_done))
+                    gate_failures += 1
+                    termination_reason = correction.status
+                    certified_run = False
                     break
-                if steps_done >= max_steps:
-                    break
-                take = min(check_every, max_steps - steps_done)
-                for _ in range(take):
-                    eta = current_eta()
-                    t_step += 1
-                    M = T_gate.size
-                    pick = rng.integers(0, M, size=min(inner_batch_size, M))
-                    idx = T_gate[pick]
-                    w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta)
-                steps_done += int(take)
-            stats.solve_time += time.perf_counter() - t0
-            stats.solve_calls += 1
+            else:
+                check_every = max(1, int(residual_check_every))
+                t0 = time.perf_counter()
+                while steps_done <= max_steps:
+                    if use_oracle_safe_prefix:
+                        loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_gate)
+                        correction_epsilon = correction_target(T_gate.size)
+                        gate_threshold = correction_epsilon
+                    else:
+                        gw_full, glam_full = dro_minibatch_subgrad(X[T_gate], y[T_gate], w, lam, kappa, rho)
+                        theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
+                        grad = np.concatenate([gw_full, np.array([glam_full], dtype=np.float64)])
+                        residual = projected_gradient_residual(theta, grad, current_eta(), lambda z: svm_project_theta(z, d))
+                    if not use_oracle_safe_prefix and not use_adaptive_stationarity_shock and not use_residual_budget:
+                        current_shock_fraction = scheduled_shock_fraction(residual)
+                        sigma_k = current_shock_fraction * G_l
+                        gate_threshold = float(eta_grow) * sigma_k
+                    if (residual <= correction_epsilon if use_oracle_safe_prefix else residual <= gate_threshold):
+                        break
+                    if steps_done >= max_steps:
+                        break
+                    take = min(check_every, max_steps - steps_done)
+                    for _ in range(take):
+                        eta = current_eta()
+                        t_step += 1
+                        M = T_gate.size
+                        pick = rng.integers(0, M, size=min(inner_batch_size, M))
+                        idx = T_gate[pick]
+                        w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta)
+                    steps_done += int(take)
+                stats.solve_time += time.perf_counter() - t0
+                stats.solve_calls += 1
             if use_oracle_safe_prefix:
                 loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_gate)
                 correction_epsilon = correction_target(T_gate.size)
@@ -1585,6 +1704,25 @@ def p2l_projected_trust_region_batch_polished_T_only(
     stats.termination_reason = termination_reason
     stats.p2l_stop_satisfied = bool(p2l_stop_satisfied)
     stats.certified_run = bool(certified_run)
+    stats.correction_optimizer = correction_optimizer_name
+    stats.proximal_eta = float(bundle_config.proximal_eta) if use_proximal_bundle else float("nan")
+    stats.bundle_serious_steps = int(bundle_serious_steps)
+    stats.bundle_null_steps = int(bundle_null_steps)
+    stats.bundle_iterations = int(bundle_iterations)
+    stats.bundle_master_iterations = int(bundle_master_iterations)
+    stats.bundle_exact_selected_evaluations = int(bundle_exact_evals)
+    stats.bundle_transport_cuts = int(bundle_transport_cuts)
+    stats.bundle_transport_evaluations = int(bundle_transport_evals)
+    stats.bundle_master_failures = int(bundle_master_failures)
+    stats.bundle_oracle_gate_stalls = int(bundle_oracle_gate_stalls)
+    stats.bundle_final_size = int(len(bundle_state.cuts)) if bundle_state is not None else 0
+    stats.bundle_last_master_gap = float(bundle_last_gap)
+    stats.bundle_last_model_error = float(bundle_last_model_error)
+    stats.bundle_last_displacement_norm = float(bundle_last_displacement)
+    stats.bundle_selected_eval_time = float(bundle_selected_eval_time)
+    stats.bundle_master_time = float(bundle_master_time)
+    stats.bundle_transport_time = float(bundle_transport_time)
+    stats.bundle_projection_time = float(bundle_projection_time)
     stats.total_time = time.perf_counter() - t_total0
     return w, float(lam), np.array(T, dtype=int), float(obj_full), stats
 

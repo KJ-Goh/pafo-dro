@@ -57,6 +57,25 @@ hyperparameters:
   score_mode: huber_loss
   pafo_variant: selected_prefix_preferent
   pafo_batching: oracle_residual_budget_safe_prefix
+  correction_optimizer: proximal_bundle
+  proximal_bundle:
+    proximal_eta: 0.5
+    serious_beta: 0.2
+    bundle_memory_policy: centre_plus_recent
+    max_bundle_cuts: 32
+    max_bundle_iterations: 35
+    master_step_scale: 1.0
+    master_max_iterations: 800
+    master_gap_abs_tol: 1.0e-03
+    master_gap_rel_tol: 1.0e-03
+    master_dual_kkt_tol: 5.0e-03
+    feasibility_tolerance: 1.0e-08
+    lower_model_tolerance: 1.0e-07
+    gap_negative_tolerance: 1.0e-07
+    predicted_reduction_tolerance: 1.0e-06
+    stall_point_tolerance: 1.0e-09
+    max_stalled_bundle_iterations: 3
+    transport_bundle: true
   residual_budget:
     target_residual_fraction: 0.24
     max_batch_absolute: null

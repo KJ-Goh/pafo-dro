@@ -72,6 +72,25 @@ def _common_row(model: str, method: str, rho: float, data: DatasetBundle, stats:
         "termination_reason": str(_stats_value(stats, "termination_reason", default="")),
         "p2l_stop_satisfied": bool(_stats_value(stats, "p2l_stop_satisfied", default=False)),
         "certified_run": bool(_stats_value(stats, "certified_run", default=False)),
+        "correction_optimizer": str(_stats_value(stats, "correction_optimizer", default="")),
+        "proximal_eta": float(_stats_value(stats, "proximal_eta", default=np.nan)),
+        "bundle_serious_steps": int(_stats_value(stats, "bundle_serious_steps", default=0)),
+        "bundle_null_steps": int(_stats_value(stats, "bundle_null_steps", default=0)),
+        "bundle_iterations": int(_stats_value(stats, "bundle_iterations", default=0)),
+        "bundle_master_iterations": int(_stats_value(stats, "bundle_master_iterations", default=0)),
+        "bundle_exact_selected_evaluations": int(_stats_value(stats, "bundle_exact_selected_evaluations", default=0)),
+        "bundle_transport_cuts": int(_stats_value(stats, "bundle_transport_cuts", default=0)),
+        "bundle_transport_evaluations": int(_stats_value(stats, "bundle_transport_evaluations", default=0)),
+        "bundle_master_failures": int(_stats_value(stats, "bundle_master_failures", default=0)),
+        "bundle_oracle_gate_stalls": int(_stats_value(stats, "bundle_oracle_gate_stalls", default=0)),
+        "bundle_final_size": int(_stats_value(stats, "bundle_final_size", default=0)),
+        "bundle_last_master_gap": float(_stats_value(stats, "bundle_last_master_gap", default=np.nan)),
+        "bundle_last_model_error": float(_stats_value(stats, "bundle_last_model_error", default=np.nan)),
+        "bundle_last_displacement_norm": float(_stats_value(stats, "bundle_last_displacement_norm", default=np.nan)),
+        "bundle_selected_eval_time": float(_stats_value(stats, "bundle_selected_eval_time", default=0.0)),
+        "bundle_master_time": float(_stats_value(stats, "bundle_master_time", default=0.0)),
+        "bundle_transport_time": float(_stats_value(stats, "bundle_transport_time", default=0.0)),
+        "bundle_projection_time": float(_stats_value(stats, "bundle_projection_time", default=0.0)),
         "background_size": int(_stats_value(stats, "background_size", default=0)),
         "background_overlap": int(_stats_value(stats, "background_overlap", default=0)),
         "background_only_size": int(_stats_value(stats, "background_only_size", default=0)),
@@ -164,6 +183,13 @@ def _residual_budget_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
         "oracle_safe_target_growth_batch": oracle.get("target_growth_batch", hp.get("bootstrap_batch", 512)),
         "oracle_safe_residual_schedule": oracle.get("residual_schedule", "constant"),
         "oracle_safe_invariant_tolerance": oracle.get("invariant_tolerance", nested.get("invariant_tolerance", 1e-9)),
+    }
+
+
+def _correction_optimizer_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "correction_optimizer": hp.get("correction_optimizer", "projected_subgradient"),
+        "proximal_bundle_config": hp.get("proximal_bundle", {}) or {},
     }
 
 
@@ -481,6 +507,7 @@ class SVMAdapter(BaseModelAdapter):
                 residual_check_every=hp.get("residual_check_every", 5),
                 eval_full_objective=True,
                 **_residual_budget_kwargs(hp),
+                **_correction_optimizer_kwargs(hp),
             )
             if hp.get("margin_calibration", False):
                 t0 = time.perf_counter()
@@ -631,6 +658,7 @@ class LogisticAdapter(BaseModelAdapter):
                 J_max=hp.get("J_max", hp.get("K_inner", 30)),
                 residual_check_every=hp.get("residual_check_every", 5),
                 **_residual_budget_kwargs(hp),
+                **_correction_optimizer_kwargs(hp),
             )
             return self._row(method, rho, data, w, lam, obj, stats, T, kappa)
 
@@ -791,6 +819,7 @@ class RegressionAdapter(BaseModelAdapter):
                 residual_check_every=hp.get("residual_check_every", 1),
                 debug_print=hp.get("debug_print", False),
                 **_residual_budget_kwargs(hp),
+                **_correction_optimizer_kwargs(hp),
             )
             ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
             return self._row(method, rho, data, beta, bias, obj, stats, T, ev)
