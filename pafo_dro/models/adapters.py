@@ -69,6 +69,9 @@ def _common_row(model: str, method: str, rho: float, data: DatasetBundle, stats:
         "avg_stationarity_residual": float(_stats_value(stats, "avg_stationarity_residual", default=np.nan)),
         "stationarity_gate_failures": int(_stats_value(stats, "stationarity_gate_failures", default=0)),
         "avg_inner_steps": float(_stats_value(stats, "avg_inner_steps", default=np.nan)),
+        "termination_reason": str(_stats_value(stats, "termination_reason", default="")),
+        "p2l_stop_satisfied": bool(_stats_value(stats, "p2l_stop_satisfied", default=False)),
+        "certified_run": bool(_stats_value(stats, "certified_run", default=False)),
         "background_size": int(_stats_value(stats, "background_size", default=0)),
         "background_overlap": int(_stats_value(stats, "background_overlap", default=0)),
         "background_only_size": int(_stats_value(stats, "background_only_size", default=0)),
@@ -112,8 +115,40 @@ def _scale_grid(value: Any) -> list[float]:
     return [float(x) for x in value]
 
 
+def _huber_loss_value(abs_residual: float, delta: float) -> float:
+    r = float(abs_residual)
+    d = float(delta)
+    if r <= d:
+        return 0.5 * r * r
+    return d * r - 0.5 * d * d
+
+
+def _derive_tau(hp: dict[str, Any], default: float, *, task: str, delta: float | None = None) -> float:
+    policy = hp.get("tau_policy", {}) or {}
+    kind = str(policy.get("type", "")).lower()
+    if not kind:
+        return float(default)
+    if kind == "logistic_margin":
+        margin = float(policy["minimum_margin"])
+        if margin <= 0.0:
+            raise ValueError("logistic_margin tau_policy requires a positive minimum_margin.")
+        return float(np.log1p(np.exp(-margin)))
+    if kind == "robust_slack":
+        return float(policy["maximum_acceptable_slack"])
+    if kind == "max_absolute_residual":
+        if delta is None:
+            raise ValueError("max_absolute_residual tau_policy requires a task delta.")
+        r_max = float(policy["maximum_absolute_residual"])
+        if task == "eps_regression":
+            return float(max(0.0, r_max - float(delta)))
+        if task == "huber_regression":
+            return _huber_loss_value(r_max, float(delta))
+    raise ValueError(f"Unsupported tau_policy for {task}: {kind}")
+
+
 def _residual_budget_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
     nested = hp.get("residual_budget", {}) or {}
+    oracle = hp.get("oracle_safe_prefix", {}) or {}
     return {
         "residual_budget_target_fraction": hp.get("residual_budget_target_fraction", nested.get("target_residual_fraction", 0.35)),
         "residual_budget_min_shock_fraction": hp.get("residual_budget_min_shock_fraction", nested.get("min_shock_fraction", 0.03)),
@@ -121,12 +156,23 @@ def _residual_budget_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
         "residual_budget_min_batch_if_certified": hp.get("residual_budget_min_batch_if_certified", nested.get("min_batch_if_certified", 1)),
         "residual_budget_max_batch_absolute": hp.get("residual_budget_max_batch_absolute", nested.get("max_batch_absolute", None)),
         "residual_budget_max_batch_fraction_remaining": hp.get("residual_budget_max_batch_fraction_remaining", nested.get("max_batch_fraction_remaining", None)),
-        "residual_budget_shock_clip_eps": hp.get("residual_budget_shock_clip_eps", nested.get("shock_clip_eps", 1e-12)),
+        "residual_budget_shock_clip_eps": hp.get("residual_budget_shock_clip_eps", nested.get("numerical_eps", nested.get("shock_clip_eps", 1e-12))),
+        "oracle_safe_initial_selected_size": oracle.get("initial_selected_size", hp.get("bootstrap_batch", 512)),
+        "oracle_safe_initial_selection_strategy": oracle.get("initial_selection_strategy", "fixed_prefix"),
+        "oracle_safe_residual_policy": oracle.get("residual_policy", "direct_gamma"),
+        "oracle_safe_correction_residual_fraction": oracle.get("correction_residual_fraction", nested.get("target_residual_fraction", 0.35)),
+        "oracle_safe_target_growth_batch": oracle.get("target_growth_batch", hp.get("bootstrap_batch", 512)),
+        "oracle_safe_residual_schedule": oracle.get("residual_schedule", "constant"),
+        "oracle_safe_invariant_tolerance": oracle.get("invariant_tolerance", nested.get("invariant_tolerance", 1e-9)),
     }
 
 
 def _is_selected_prefix_preferent(hp: dict[str, Any]) -> bool:
     return str(hp.get("pafo_variant", "")).lower() == "selected_prefix_preferent"
+
+
+def _is_oracle_safe_prefix(hp: dict[str, Any]) -> bool:
+    return str(hp.get("pafo_batching", hp.get("batching_mode", ""))).lower() == "oracle_residual_budget_safe_prefix"
 
 
 def _is_mro_method(method: str) -> bool:
@@ -239,6 +285,48 @@ def _validate_selected_prefix_preferent(hp: dict[str, Any]) -> None:
         raise ValueError("selected_prefix_preferent PAFO cannot use validation-based restore.")
     if int(hp.get("prepolish_validation_size", 0) or 0) != 0:
         raise ValueError("selected_prefix_preferent PAFO cannot use pre-polish validation samples.")
+    if _is_oracle_safe_prefix(hp):
+        nested = hp.get("residual_budget", {}) or {}
+        prohibited_top = (
+            "shock_fraction",
+            "shock_fraction_mode",
+            "shock_fraction_min",
+            "shock_fraction_max",
+            "shock_residual_scale",
+            "eta_grow",
+            "batch_cap_init",
+            "max_batch_absolute",
+            "max_batch_fraction_of_T",
+            "trust_eta_low",
+            "trust_eta_high",
+            "trust_shrink",
+            "trust_grow",
+        )
+        prohibited_nested = (
+            "min_shock_fraction",
+            "allow_uncertified_growth",
+            "min_batch_if_certified",
+            "max_batch_fraction_remaining",
+            "shock_clip_eps",
+        )
+        for name in prohibited_top:
+            if name in hp:
+                raise ValueError(f"{name} is incompatible with oracle_residual_budget_safe_prefix.")
+        for name in prohibited_nested:
+            if name in nested:
+                raise ValueError(f"residual_budget.{name} is incompatible with oracle_residual_budget_safe_prefix.")
+        if float(nested.get("target_residual_fraction", hp.get("residual_budget_target_fraction", 0.0))) < 0.0:
+            raise ValueError("residual_budget.target_residual_fraction must be nonnegative.")
+        if int(hp.get("J_max", 0) or 0) < 0:
+            raise ValueError("J_max must be nonnegative.")
+        if int(hp.get("residual_check_every", 1) or 1) < 1:
+            raise ValueError("residual_check_every must be at least one.")
+        if int(hp.get("polish_steps", hp.get("final_polish_steps", 0)) or 0) != 0:
+            raise ValueError("oracle_residual_budget_safe_prefix requires zero final polish steps.")
+        if int(hp.get("final_polish_steps", 0) or 0) != 0:
+            raise ValueError("oracle_residual_budget_safe_prefix requires zero final polish steps.")
+        if bool(hp.get("ray_polish", False)):
+            raise ValueError("oracle_residual_budget_safe_prefix requires ray polish to be disabled.")
 
 
 @dataclass
@@ -347,8 +435,9 @@ class SVMAdapter(BaseModelAdapter):
         if method == "pafo":
             _validate_selected_prefix_preferent(hp)
             proj_max_add = hp.get("proj_max_add") or data.n_train
+            tau_pafo = _derive_tau(hp, hp.get("tau", 1e-2), task="svm")
             w, lam, T, obj, stats = self.module.p2l_projected_trust_region_batch_polished_T_only(
-                data.X_train, data.y_train, kappa=kappa, rho=rho, tau=hp.get("tau", 1e-2),
+                data.X_train, data.y_train, kappa=kappa, rho=rho, tau=tau_pafo,
                 max_add=proj_max_add, seed=seed,
                 stop_quantile=hp.get("stop_quantile", 0.995),
                 add_batch=hp.get("pafo_add_batch", 10),
@@ -357,7 +446,7 @@ class SVMAdapter(BaseModelAdapter):
                 recent_buffer=hp.get("proj_recent_buffer", 0),
                 inner_batch_size=hp.get("inner_batch_size", 512),
                 hard_step_prob=hp.get("hard_step_prob", 0.0),
-                do_polish=hp.get("do_polish", True),
+                do_polish=hp.get("do_polish", int(hp.get("polish_steps", 3000) or 0) > 0),
                 polish_steps=hp.get("polish_steps", 3000),
                 polish_batch=hp.get("polish_batch", 512),
                 polish_eta0=hp.get("polish_eta0", 0.05),
@@ -498,9 +587,10 @@ class LogisticAdapter(BaseModelAdapter):
 
         if method == "pafo":
             _validate_selected_prefix_preferent(hp)
+            tau_pafo = _derive_tau(hp, hp.get("tau", 1e-3), task="logistic")
             w, lam, T, obj, stats = self.module.p2l_projected_trust_region_logistic(
                 data.X_train, data.y_train, kappa, rho, seed=seed,
-                tau=hp.get("tau", 1e-3), stop_quantile=hp.get("stop_quantile", 0.995),
+                tau=tau_pafo, stop_quantile=hp.get("stop_quantile", 0.995),
                 max_add=max_add, max_active_ratio=max_active_ratio,
                 score_mode=hp.get("logit_score_mode", "branch_grad"),
                 K_inner=hp.get("K_inner", 30), eta0=hp.get("eta0", 0.25),
@@ -637,9 +727,10 @@ class RegressionAdapter(BaseModelAdapter):
             _validate_selected_prefix_preferent(hp)
             early_stop_every_default = None if self.key == "eps_regression" else 20
             early_stop_patience_default = 0 if self.key == "eps_regression" else 2
+            tau_pafo = _derive_tau(hp, hp.get("tau_score", 1.0), task=self.key, delta=delta)
             beta, bias, T, obj, stats = self.module.p2l_gradient_trust_region_score(
                 data.X_train, data.y_train, rho=rho, delta=delta,
-                tau_score=hp.get("tau_score", 1.0),
+                tau_score=tau_pafo,
                 score_mode=hp.get("score_mode", "abs_residual"),
                 stop_quantile=hp.get("stop_quantile", 0.995),
                 max_add=hp.get("max_add", data.n_train),

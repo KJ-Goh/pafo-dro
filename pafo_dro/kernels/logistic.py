@@ -18,9 +18,13 @@ import matplotlib.pyplot as plt
 from .gradient_shock import (
     adaptive_shock_fraction,
     apply_engineering_batch_caps,
+    certified_safe_prefix_cap,
     projected_gradient_residual,
     residual_budget_batch_cap,
+    selected_history_shock_bound,
+    selected_history_worst_case_shock,
     shock_batch_cap,
+    soc_oracle_residual,
     stationarity_shock,
     worst_case_stationarity_shock,
 )
@@ -830,6 +834,13 @@ def p2l_projected_trust_region_logistic(
     residual_budget_max_batch_absolute: int | None = None,
     residual_budget_max_batch_fraction_remaining: float | None = None,
     residual_budget_shock_clip_eps: float = 1e-12,
+    oracle_safe_initial_selected_size: int = 512,
+    oracle_safe_initial_selection_strategy: str = "fixed_prefix",
+    oracle_safe_residual_policy: str = "direct_gamma",
+    oracle_safe_correction_residual_fraction: float = 0.01,
+    oracle_safe_target_growth_batch: int = 128,
+    oracle_safe_residual_schedule: str = "constant",
+    oracle_safe_invariant_tolerance: float = 1e-9,
     seed: int = 0,
 ) -> tuple[np.ndarray, float, np.ndarray, float, TimerStats]:
     rng = np.random.default_rng(seed)
@@ -859,19 +870,42 @@ def p2l_projected_trust_region_logistic(
     batch_sizes: list[int] = []
     step_counter = 0
     batching_mode = str(pafo_batching or "").lower()
+    use_oracle_safe_prefix = batching_mode == "oracle_residual_budget_safe_prefix"
     use_residual_budget = batching_mode in ("residual_budget", "residual_budget_splitting")
     use_adaptive_shock = batching_mode in ("adaptive_stationarity_shock", "adaptive_gradient_shock", "adaptive_shock")
-    use_gradient_shock = use_residual_budget or use_adaptive_shock or batching_mode in ("gradient_shock", "stationarity_shock", "gradient_perturbation")
+    use_gradient_shock = use_oracle_safe_prefix or use_residual_budget or use_adaptive_shock or batching_mode in ("gradient_shock", "stationarity_shock", "gradient_perturbation")
+    if use_oracle_safe_prefix:
+        if str(stop_rule).lower() not in ("max", "p2l", "stop"):
+            raise ValueError("oracle_residual_budget_safe_prefix requires stop_rule='max'.")
+        if int(final_polish_steps) != 0 or bool(ray_polish):
+            raise ValueError("oracle_residual_budget_safe_prefix requires all final polishing to be disabled.")
+        if float(residual_budget_target_fraction) < 0.0:
+            raise ValueError("residual_budget.target_residual_fraction must be nonnegative.")
+        if J_max is not None and int(J_max) < 0:
+            raise ValueError("J_max must be nonnegative.")
+        if int(residual_check_every) < 1:
+            raise ValueError("residual_check_every must be at least one.")
     shock_values: list[float] = []
     shock_fractions: list[float] = []
     residual_values: list[float] = []
     gate_failures = 0
     inner_steps_used: list[int] = []
     adaptive_trace: list[dict[str, float | int | bool | str]] = []
+    termination_reason = "not_finished"
+    p2l_stop_satisfied = False
+    certified_run = False
 
 
     b0 = min(int(bootstrap_batch), N, max_add)
-    if b0 > 0:
+    if use_oracle_safe_prefix:
+        if str(oracle_safe_initial_selection_strategy).lower() != "fixed_prefix":
+            raise ValueError("oracle_residual_budget_safe_prefix currently requires fixed_prefix initialization.")
+        b0 = min(max(1, int(oracle_safe_initial_selected_size)), N, max_add)
+        init = np.arange(b0, dtype=int)
+        T.extend(init.astype(int).tolist())
+        in_T[init] = True
+        batch_sizes.append(int(b0))
+    elif b0 > 0:
         ts = time.perf_counter()
         init_scores = logistic_active_score_all(X, y, w, lam, kappa, mode=score_mode)
         stats.score_time += time.perf_counter() - ts
@@ -881,10 +915,44 @@ def p2l_projected_trust_region_logistic(
         in_T[init] = True
         batch_sizes.append(int(b0))
 
+    R_x = float(np.max(np.linalg.norm(X, axis=1))) if X.size else 1.0
+    G_l = math.sqrt(R_x * R_x + float(kappa) ** 2)
+
+    def oracle_quantities(T_idx: np.ndarray):
+        loss_grads = logistic_per_sample_loss_subgradients(X[T_idx], y[T_idx], w, lam, kappa)
+        g_T_loss = np.mean(loss_grads, axis=0)
+        g_r = np.zeros(d + 1, dtype=np.float64)
+        g_r[-1] = float(rho)
+        s_T = g_r + g_T_loss
+        theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
+        p = soc_oracle_residual(theta, s_T)
+        H = selected_history_shock_bound(G_l, g_T_loss)
+        return loss_grads, g_T_loss, p, H
+
+    def correction_target(active_size: int) -> float:
+        base = float(oracle_safe_correction_residual_fraction) * G_l
+        if str(oracle_safe_residual_schedule).lower() == "inverse_sqrt_active":
+            return float(base / math.sqrt(max(1, int(active_size))))
+        return float(base)
+
+    def residual_band_after_correction(epsilon: float, H: float, active_size: int, violator_count: int) -> tuple[float, int]:
+        if str(oracle_safe_residual_policy).lower() == "direct_gamma":
+            return float(residual_budget_target_fraction) * G_l, int(max(0, violator_count))
+        target = max(1, int(oracle_safe_target_growth_batch))
+        target = min(target, int(max_add - active_size), int(violator_count))
+        if residual_budget_max_batch_absolute is not None:
+            target = min(target, int(residual_budget_max_batch_absolute))
+        target = max(0, int(target))
+        if target <= 0:
+            return float(epsilon), 0
+        return float(epsilon + float(H) * target / float(active_size + target)), target
+
     while True:
         if len(T) <= 0:
+            termination_reason = "empty_active_set"
             break
         if len(T) >= max_add:
+            termination_reason = "max_add_reached_with_violators" if use_oracle_safe_prefix else "max_add_reached"
             break
 
         stats.outer_iters += 1
@@ -894,32 +962,45 @@ def p2l_projected_trust_region_logistic(
             break
 
         current_shock_fraction = float(shock_fraction)
-        R_x = float(np.max(np.linalg.norm(X, axis=1))) if X.size else 1.0
-        G_l = math.sqrt(R_x * R_x + float(kappa) ** 2)
         if use_gradient_shock:
-            gw_full, glam_full = logistic_minibatch_grad(X[T_idx], y[T_idx], w, lam, kappa, rho)
-            theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
-            grad = np.concatenate([gw_full, np.array([glam_full], dtype=np.float64)])
-            eta_check = float(eta0) / math.sqrt(step_counter + 1.0)
-            residual = projected_gradient_residual(theta, grad, eta_check, lambda z: logistic_project_theta(z, d))
-            residual_pre = float(residual)
-            if use_adaptive_shock:
-                current_shock_fraction = adaptive_shock_fraction(residual, G_l, adaptive_c_sigma, adaptive_s_min, adaptive_s_max)
-            target_residual_band = float(residual_budget_target_fraction) * G_l if use_residual_budget else float("nan")
-            min_shock_budget = float(residual_budget_min_shock_fraction) * G_l if use_residual_budget else 0.0
-            sigma_k = float(current_shock_fraction) * G_l
-            gate_threshold = max(0.0, target_residual_band - min_shock_budget) if use_residual_budget else float(eta_grow) * sigma_k
-            max_steps = int(K_inner if J_max is None else J_max)
-            check_every = max(1, int(residual_check_every))
-            steps_done = 0
-            ts = time.perf_counter()
-            while steps_done <= max_steps:
+            if use_oracle_safe_prefix:
+                loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_idx)
+                correction_epsilon = correction_target(T_idx.size)
+                target_residual_band = float("nan")
+                sigma_k = float("nan")
+                one_point_required = float("nan")
+                residual_pre = float(residual)
+                gate_threshold = correction_epsilon
+                current_shock_fraction = float("nan")
+            else:
                 gw_full, glam_full = logistic_minibatch_grad(X[T_idx], y[T_idx], w, lam, kappa, rho)
                 theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
                 grad = np.concatenate([gw_full, np.array([glam_full], dtype=np.float64)])
                 eta_check = float(eta0) / math.sqrt(step_counter + 1.0)
                 residual = projected_gradient_residual(theta, grad, eta_check, lambda z: logistic_project_theta(z, d))
-                if residual <= gate_threshold:
+                residual_pre = float(residual)
+                if use_adaptive_shock:
+                    current_shock_fraction = adaptive_shock_fraction(residual, G_l, adaptive_c_sigma, adaptive_s_min, adaptive_s_max)
+                target_residual_band = float(residual_budget_target_fraction) * G_l if use_residual_budget else float("nan")
+                min_shock_budget = float(residual_budget_min_shock_fraction) * G_l if use_residual_budget else 0.0
+                sigma_k = float(current_shock_fraction) * G_l
+                gate_threshold = max(0.0, target_residual_band - min_shock_budget) if use_residual_budget else float(eta_grow) * sigma_k
+            max_steps = int(K_inner if J_max is None else J_max)
+            check_every = max(1, int(residual_check_every))
+            steps_done = 0
+            ts = time.perf_counter()
+            while steps_done <= max_steps:
+                if use_oracle_safe_prefix:
+                    loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_idx)
+                    correction_epsilon = correction_target(T_idx.size)
+                    gate_threshold = correction_epsilon
+                else:
+                    gw_full, glam_full = logistic_minibatch_grad(X[T_idx], y[T_idx], w, lam, kappa, rho)
+                    theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
+                    grad = np.concatenate([gw_full, np.array([glam_full], dtype=np.float64)])
+                    eta_check = float(eta0) / math.sqrt(step_counter + 1.0)
+                    residual = projected_gradient_residual(theta, grad, eta_check, lambda z: logistic_project_theta(z, d))
+                if (residual <= correction_epsilon if use_oracle_safe_prefix else residual <= gate_threshold):
                     break
                 if steps_done >= max_steps:
                     break
@@ -932,25 +1013,38 @@ def p2l_projected_trust_region_logistic(
                 w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta)
             stats.solve_time += time.perf_counter() - ts
             stats.solve_calls += 1
-            if use_residual_budget:
+            if use_oracle_safe_prefix:
+                loss_grads_T, g_T_loss, residual, H_k = oracle_quantities(T_idx)
+                correction_epsilon = correction_target(T_idx.size)
+                current_shock_fraction = float("nan")
+            elif use_residual_budget:
                 sigma_k = max(0.0, float(target_residual_band) - float(residual))
                 current_shock_fraction = float(sigma_k / max(G_l, 1e-12))
             residual_values.append(float(residual))
             inner_steps_used.append(int(steps_done))
-            gate_satisfied = bool(residual <= gate_threshold)
+            gate_satisfied = bool(residual <= correction_epsilon) if use_oracle_safe_prefix else bool(residual <= gate_threshold)
             if not gate_satisfied:
                 gate_failures += 1
+                if use_oracle_safe_prefix:
+                    termination_reason = "inner_correction_failed"
+                    certified_run = False
+                    break
 
 
         ts = time.perf_counter()
         scores = logistic_active_score_all(X, y, w, lam, kappa, mode=score_mode)
+        objective_losses = logistic_dro_slack_all(X, y, w, lam, kappa)
         stats.score_time += time.perf_counter() - ts
-        rem_ordered = _rank_by_score_prefix(scores, remaining)
+        rank_values = objective_losses if use_oracle_safe_prefix else scores
+        rem_ordered = _rank_by_score_prefix(rank_values, remaining)
 
 
-        max_remaining_score = float(scores[rem_ordered[0]]) if rem_ordered.size else 0.0
+        max_remaining_score = float(objective_losses[remaining].max()) if use_oracle_safe_prefix and remaining.size else (float(scores[rem_ordered[0]]) if rem_ordered.size else 0.0)
         if str(stop_rule).lower() in ("max", "p2l", "stop"):
             if max_remaining_score <= tau and stats.outer_iters > bootstrap_outer_iters:
+                termination_reason = "p2l_stop_satisfied"
+                p2l_stop_satisfied = True
+                certified_run = bool(use_oracle_safe_prefix)
                 break
         else:
 
@@ -961,7 +1055,28 @@ def p2l_projected_trust_region_logistic(
 
 
         if use_gradient_shock:
-            if use_residual_budget:
+            if use_oracle_safe_prefix:
+                violators = remaining[objective_losses[remaining] > float(tau)]
+                rem_ordered = _rank_by_score_prefix(objective_losses, violators)
+                target_residual_band, target_growth_batch = residual_band_after_correction(
+                    correction_epsilon,
+                    H_k,
+                    len(T),
+                    int(rem_ordered.size),
+                )
+                sigma_k = float(target_residual_band) - float(residual)
+                one_point_required = H_k / float(len(T) + 1)
+                cap_theory = certified_safe_prefix_cap(
+                    len(T),
+                    int(rem_ordered.size),
+                    sigma_k,
+                    H_k,
+                    eps=float(residual_budget_shock_clip_eps),
+                )
+                local_cap = min(int(cap_theory), int(max_add - len(T)))
+                if residual_budget_max_batch_absolute is not None:
+                    local_cap = min(local_cap, int(residual_budget_max_batch_absolute))
+            elif use_residual_budget:
                 if not gate_satisfied and not bool(residual_budget_allow_uncertified_growth):
                     cap_theory = 0
                     local_cap = 0
@@ -1007,11 +1122,13 @@ def p2l_projected_trust_region_logistic(
                 int(remaining.size),
             )
         if local_cap <= 0:
+            if use_oracle_safe_prefix:
+                termination_reason = "invalid_configuration"
+                certified_run = False
             break
 
 
         prefix = rem_ordered[:local_cap]
-        objective_losses = logistic_dro_slack_all(X, y, w, lam, kappa)
         losses_T = objective_losses[T_idx]
         prefix_losses = objective_losses[prefix]
         prefix_cumsum = np.cumsum(prefix_losses)
@@ -1019,11 +1136,14 @@ def p2l_projected_trust_region_logistic(
         if use_gradient_shock:
             chosen_b = local_cap
             delta_hat = _prefix_perturbation_delta(losses_T, prefix_cumsum, chosen_b, len(T))
+            worst_shock_hat = selected_history_worst_case_shock(len(T), chosen_b, H_k) if use_oracle_safe_prefix else worst_case_stationarity_shock(len(T), chosen_b, G_l)
             shock_hat = stationarity_shock(
                 logistic_per_sample_loss_subgradients(X[T_idx], y[T_idx], w, lam, kappa),
                 logistic_per_sample_loss_subgradients(X[prefix[:chosen_b]], y[prefix[:chosen_b]], w, lam, kappa),
             )
-            worst_shock_hat = worst_case_stationarity_shock(len(T), chosen_b, G_l)
+            if use_oracle_safe_prefix:
+                T_union_diag = np.concatenate([T_idx, prefix[:chosen_b].astype(int)])
+                _, _, next_residual, _ = oracle_quantities(T_union_diag)
             shock_values.append(float(shock_hat))
             shock_fractions.append(float(current_shock_fraction))
         else:
@@ -1048,6 +1168,9 @@ def p2l_projected_trust_region_logistic(
         new = prefix[:chosen_b]
         assert np.array_equal(new, rem_ordered[:new.size])
         if new.size <= 0:
+            if use_oracle_safe_prefix:
+                termination_reason = "optimization_failure_no_certified_growth"
+                certified_run = False
             break
 
         T_next = np.concatenate([T_idx, new.astype(int)])
@@ -1056,40 +1179,57 @@ def p2l_projected_trust_region_logistic(
 
         T.extend(new.astype(int).tolist())
         in_T[new] = True
-        if use_adaptive_shock or use_residual_budget:
+        if use_adaptive_shock or use_residual_budget or use_oracle_safe_prefix:
             adaptive_trace.append({
                 "outer_iter": int(stats.outer_iters),
                 "active_size_before": int(T_idx.size),
                 "active_size_after": int(T_idx.size + new.size),
                 "batch_size": int(new.size),
                 "G_loss": float(G_l),
+                "selected_loss_grad_norm": float(np.linalg.norm(g_T_loss)) if use_oracle_safe_prefix else float("nan"),
+                "H_k": float(H_k) if use_oracle_safe_prefix else float("nan"),
+                "violating_remaining_count": int(rem_ordered.size) if use_oracle_safe_prefix else -1,
                 "residual_pre": float(residual_pre),
                 "residual_post": float(residual),
                 "r_pre": float(residual_pre),
                 "r_post": float(residual),
-                "target_residual_band": float(target_residual_band) if use_residual_budget else float("nan"),
+                "target_residual_band": float(target_residual_band) if (use_residual_budget or use_oracle_safe_prefix) else float("nan"),
+                "Gamma_k_plus_1": float(target_residual_band) if use_oracle_safe_prefix else float("nan"),
                 "s_k": float(current_shock_fraction),
                 "sigma_budget": float(sigma_k),
                 "sigma_k": float(sigma_k),
                 "gate_threshold": float(gate_threshold),
+                "one_point_required_shock": float(one_point_required) if use_oracle_safe_prefix else float("nan"),
+                "one_point_gate_satisfied": bool(gate_satisfied) if use_oracle_safe_prefix else False,
+                "safe_cap_theory": int(cap_theory) if use_oracle_safe_prefix else -1,
+                "safe_cap_after_resource_limits": int(local_cap) if use_oracle_safe_prefix else -1,
                 "batch_cap_theory": int(cap_theory),
                 "batch_cap_engineering": int(local_cap),
                 "batch_size_actual": int(new.size),
                 "B_cap": int(local_cap),
                 "inner_steps": int(steps_done),
+                "J_max_hit": bool(steps_done >= max_steps),
                 "gate_satisfied": bool(gate_satisfied),
                 "gate_failure": bool(not gate_satisfied),
                 "delta_value": float(delta_hat),
                 "objective_perturbation": float(delta_hat),
                 "realized_stationarity_shock": float(shock_hat),
                 "worst_case_stationarity_shock": float(worst_shock_hat),
+                "selected_history_shock_envelope": float(worst_shock_hat) if use_oracle_safe_prefix else float("nan"),
                 "shock_certified_realized": bool(shock_hat <= sigma_k + 1e-12),
                 "shock_certified_worst_case": bool(worst_shock_hat <= sigma_k + 1e-12),
+                "realized_le_envelope": bool(shock_hat <= worst_shock_hat + 1e-12) if use_oracle_safe_prefix else False,
+                "envelope_le_budget": bool(worst_shock_hat <= sigma_k + 1e-12) if use_oracle_safe_prefix else False,
+                "next_warmstart_oracle_residual": float(next_residual) if use_oracle_safe_prefix else float("nan"),
+                "next_residual_le_target": bool(next_residual <= target_residual_band + 1e-12) if use_oracle_safe_prefix else False,
                 "shock_tightness_ratio": float(shock_hat / max(worst_shock_hat, 1e-12)),
                 "realized_sigma": float(shock_hat),
                 "max_score_before_growth": float(max_remaining_score),
                 "tau_stop": float(tau),
                 "growth_certified": bool(gate_satisfied and worst_shock_hat <= sigma_k + 1e-12),
+                "termination_reason": "",
+                "p2l_stop_satisfied": False,
+                "certified_run": bool(use_oracle_safe_prefix),
                 "status": "grew",
             })
 
@@ -1159,6 +1299,9 @@ def p2l_projected_trust_region_logistic(
     stats.stationarity_gate_failures = int(gate_failures)
     stats.avg_inner_steps = float(np.mean(inner_steps_used)) if inner_steps_used else float("nan")
     stats.adaptive_trace = adaptive_trace
+    stats.termination_reason = termination_reason
+    stats.p2l_stop_satisfied = bool(p2l_stop_satisfied)
+    stats.certified_run = bool(certified_run)
     return w, float(lam), T_idx, obj, stats
 
 def pafo_select_cvxpy_polish(

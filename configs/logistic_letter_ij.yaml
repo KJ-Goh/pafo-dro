@@ -3,7 +3,6 @@ experiment:
   seed: 0
   output_dir: results/logistic_letter_ij_preferent_pafo
   results_file: results.csv
-
 dataset:
   name: letter_ij
   local_path: data/letter+recognition/letter-recognition.data
@@ -13,75 +12,79 @@ dataset:
   attack:
     mode: gaussian_boundary_label_flip
     gaussian_noise_std: 0.5
-    random_label_flip_fraction: 0.10
-    boundary_label_flip_fraction: 0.10
+    random_label_flip_fraction: 0.1
+    boundary_label_flip_fraction: 0.1
     seed: 123
-
 model:
   name: logistic
   kappa: 0.5
-  rho_grid: {type: logspace, start: -4, stop: -1, num: 7}
-
+  rho_grid:
+    type: logspace
+    start: -4
+    stop: -1
+    num: 7
 solver:
   preference: MOSEK
   strict: false
-
-methods: [full_cvxpy, dualcore_cvxpy, p2l_cvxpy, MRO-CVX-same-rho, pafo]
-
+methods:
+- full_cvxpy
+- dualcore_cvxpy
+- p2l_cvxpy
+- MRO-CVX-same-rho
+- pafo
 hyperparameters:
   coreset_ratio: 0.15
   mro:
     selected_main_ratio: 0.15
-    k_ratios: [0.01, 0.025, 0.05, 0.10, 0.15, 0.25, 0.50]
+    k_ratios:
+    - 0.01
+    - 0.025
+    - 0.05
+    - 0.1
+    - 0.15
+    - 0.25
+    - 0.5
     include_k_full_sanity: true
     use_adjusted_rho: false
     kmeans_n_init: 10
     deterministic_kmeans: true
     exact_if_full: true
     include_clustering_time_in_total: true
-  tau: 0.70
+  tau: 0.7
   max_active_ratio: 1.0
   p2l_add_batch: 512
   logit_score_mode: slack
-
   pafo_variant: selected_prefix_preferent
-  pafo_batching: residual_budget
+  pafo_batching: oracle_residual_budget_safe_prefix
   residual_budget:
-    target_residual_fraction: 0.10
-    min_shock_fraction: 0.07
-    allow_uncertified_growth: false
-    min_batch_if_certified: 1
+    target_residual_fraction: 0.1
     max_batch_absolute: null
-    max_batch_fraction_remaining: null
-    shock_clip_eps: 1.0e-12
-  shock_fraction: 0.15
-  adaptive_c_sigma: 0.5
-  adaptive_s_min: 0.05
-  adaptive_s_max: 0.20
-  eta_grow: 1.0
+    numerical_eps: 1.0e-12
+    invariant_tolerance: 1.0e-09
   J_max: 10000
   residual_check_every: 5
   stop_rule: max
-
   K_inner: 120
-  eta0: 0.70
+  eta0: 0.7
   inner_batch_size: 384
-
   pafo_alpha: 0.05
   pafo_tau_floor: 1.0e-12
-  batch_cap_init: 40
-  max_batch_absolute: 40
-  max_batch_fraction_of_T: 0.35
-  trust_eta_low: 0.25
-  trust_eta_high: 0.75
-  trust_shrink: 0.5
-  trust_grow: 1.5
-
   bootstrap_outer_iters: 1
-  bootstrap_batch: 360
+  bootstrap_batch: 240
   bootstrap_strategy: top_prefix
-
   final_polish_steps: 0
   final_polish_batch: 1024
   final_polish_eta0: 0.03
   warm_start_mode: zero
+  ray_polish: false
+  tau_policy:
+    type: logistic_margin
+    minimum_margin: 0.05
+  oracle_safe_prefix:
+    initial_selected_size: 240
+    initial_selection_strategy: fixed_prefix
+    residual_policy: correction_target_plus_growth
+    correction_residual_fraction: 0.01
+    target_growth_batch: 128
+    residual_schedule: constant
+    invariant_tolerance: 1.0e-09

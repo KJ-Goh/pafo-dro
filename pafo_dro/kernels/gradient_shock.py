@@ -5,6 +5,93 @@ import math
 import numpy as np
 
 
+def _soc_project(theta: np.ndarray) -> np.ndarray:
+    theta = np.asarray(theta, dtype=np.float64).reshape(-1)
+    if theta.size < 2:
+        raise ValueError("SOC vector must contain at least one spatial coordinate and one cone coordinate.")
+    w = theta[:-1]
+    t = float(theta[-1])
+    nw = float(np.linalg.norm(w))
+    if nw <= t:
+        return theta.copy()
+    if nw <= -t:
+        return np.zeros_like(theta)
+    if nw <= 0.0:
+        return np.concatenate([np.zeros_like(w), np.array([max(0.0, t)], dtype=np.float64)])
+    alpha = 0.5 * (1.0 + t / nw)
+    return np.concatenate([alpha * w, np.array([0.5 * (nw + t)], dtype=np.float64)])
+
+
+def unconstrained_oracle_residual(full_oracle_grad: np.ndarray) -> float:
+    return float(np.linalg.norm(np.asarray(full_oracle_grad, dtype=np.float64)))
+
+
+def soc_oracle_residual(
+    theta: np.ndarray,
+    full_oracle_grad: np.ndarray,
+    *,
+    feasibility_tol: float = 1e-10,
+) -> float:
+    theta = np.asarray(theta, dtype=np.float64).reshape(-1)
+    s = np.asarray(full_oracle_grad, dtype=np.float64).reshape(-1)
+    if theta.shape != s.shape:
+        raise ValueError("theta and full_oracle_grad must have the same shape.")
+    if theta.size < 2:
+        raise ValueError("SOC residual requires theta=[w, lambda].")
+    w = theta[:-1]
+    lam = float(theta[-1])
+    nw = float(np.linalg.norm(w))
+    tol = float(feasibility_tol)
+    if lam < -tol or nw > lam + tol:
+        raise ValueError("Cannot compute SOC oracle residual at a materially infeasible theta.")
+    if nw <= tol and abs(lam) <= tol:
+        return float(np.linalg.norm(s - _soc_project(s)))
+    if lam - nw > tol:
+        return float(np.linalg.norm(s))
+    if nw <= tol:
+        return float(np.linalg.norm(s))
+    u = w / nw
+    d = np.concatenate([u, np.array([-1.0], dtype=np.float64)])
+    mu = max(0.0, -float(np.dot(s, d)) / 2.0)
+    return float(np.linalg.norm(s + mu * d))
+
+
+def selected_history_shock_bound(G_loss: float, selected_loss_grad: np.ndarray) -> float:
+    return float(float(G_loss) + np.linalg.norm(np.asarray(selected_loss_grad, dtype=np.float64)))
+
+
+def certified_safe_prefix_cap(
+    active_size: int,
+    violating_remaining_size: int,
+    sigma_budget: float,
+    shock_bound: float,
+    *,
+    eps: float = 1e-12,
+) -> int:
+    active_size = int(active_size)
+    remaining = int(violating_remaining_size)
+    if active_size <= 0:
+        raise ValueError("active_size must be positive; initialization is handled before certification.")
+    if remaining <= 0:
+        return 0
+    sigma = float(sigma_budget)
+    H = float(shock_bound)
+    if sigma <= 0.0:
+        return 0
+    if H <= float(eps) or sigma >= H:
+        return remaining
+    cap = int(math.floor((sigma * active_size) / (H - sigma)))
+    return int(max(0, min(cap, remaining)))
+
+
+def selected_history_worst_case_shock(active_size: int, batch_size: int, shock_bound: float) -> float:
+    active_size = int(active_size)
+    batch_size = int(batch_size)
+    if active_size <= 0 or batch_size <= 0:
+        return 0.0
+    return float(float(shock_bound) * batch_size / float(active_size + batch_size))
+
+
 def shock_batch_cap(
     active_size: int,
     remaining_size: int,
