@@ -107,3 +107,38 @@ hyperparameters:
     target_growth_batch: 128
     residual_schedule: constant
     invariant_tolerance: 1.0e-09
+certificate_track:
+  output_dir: results/certified_benchmark_bounds/logistic_letter_ij
+  pilot_fraction: 0.1
+  clip_quantile: 0.0
+  delta: 0.05
+  confidence_mode: marginal
+  num_claims: 1
+  parameter_radius: 10.0
+  lambda_cap: null
+  ramp_width: 0.1
+  hyperparameters:
+    stop_quantile: 1.0
+    final_polish_steps: 0
+    polish_steps: 0
+    ray_polish: false
+    bootstrap_batch: 280
+    proximal_bundle:
+      proximal_eta: 1.0
+      max_bundle_iterations: 220
+      master_max_iterations: 3000
+    oracle_safe_prefix:
+      initial_selected_size: 280
+      target_growth_batch: 64
+      correction_residual_fraction: 0.012
+  rho_hyperparameters:
+    "0.1":
+      bootstrap_batch: 320
+      proximal_bundle:
+        proximal_eta: 1.0
+        max_bundle_iterations: 160
+        master_max_iterations: 2500
+      oracle_safe_prefix:
+        initial_selected_size: 320
+        target_growth_batch: 128
+        correction_residual_fraction: 0.02

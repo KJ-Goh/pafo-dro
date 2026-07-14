@@ -226,6 +226,18 @@ def _mro_cluster_kwargs(cfg: dict[str, Any], hp: dict[str, Any]) -> dict[str, An
     }
 
 
+def _certificate_domain_kwargs(cfg: dict[str, Any]) -> dict[str, float]:
+    cert_cfg = cfg.get("certificate_track", {}) or {}
+    if not cert_cfg:
+        return {}
+    out: dict[str, float] = {}
+    if cert_cfg.get("parameter_radius") not in (None, ""):
+        out["w_radius"] = float(cert_cfg["parameter_radius"])
+    if cert_cfg.get("lambda_cap") not in (None, ""):
+        out["lambda_cap"] = float(cert_cfg["lambda_cap"])
+    return out
+
+
 def _apply_mro_stats(row: dict[str, Any], stats: mro.MROStats) -> None:
     row.update({
         "mro_k": int(stats.mro_k),
@@ -410,6 +422,8 @@ class SVMAdapter(BaseModelAdapter):
         row.update({
             "objective": float(obj),
             "train_objective": float(obj),
+            "_w": np.asarray(w, dtype=np.float64).copy(),
+            "_lambda": float(lam),
             "T_size": int(support_size),
             "T_ratio": float(support_size / data.n_train),
             "C_size": int(support_size if method == "dualcore_cvxpy" else 0),
@@ -428,9 +442,10 @@ class SVMAdapter(BaseModelAdapter):
         solver = cfg["solver"].get("preference", "MOSEK")
         seed = cfg["experiment"].get("seed", 0)
         hp = _hyperparameters_for_rho(cfg, rho)
+        domain_kwargs = _certificate_domain_kwargs(cfg)
 
         if method == "full_cvxpy":
-            w, lam, obj, stats = self.module.solve_full_cvxpy(data.X_train, data.y_train, kappa, rho, solver_preference=solver)
+            w, lam, obj, stats = self.module.solve_full_cvxpy(data.X_train, data.y_train, kappa, rho, solver_preference=solver, **domain_kwargs)
             return self._row(method, rho, data, w, lam, obj, stats, np.arange(data.n_train))
 
         if method == "dualcore_cvxpy":
@@ -439,7 +454,7 @@ class SVMAdapter(BaseModelAdapter):
                 coreset_ratio=hp.get("coreset_ratio", 0.10), solver_preference=solver, seed=seed,
             )
             w, lam, _, solve_stats = self.module.solve_weighted_cvxpy(
-                data.X_train[C], data.y_train[C], weights, kappa=kappa, rho=rho, solver_preference=solver,
+                data.X_train[C], data.y_train[C], weights, kappa=kappa, rho=rho, solver_preference=solver, **domain_kwargs,
             )
             solve_stats.construct_time = construct_stats.construct_time
             solve_stats.total_time += construct_stats.construct_time
@@ -534,7 +549,7 @@ class SVMAdapter(BaseModelAdapter):
             cluster = self._cached_mro_cluster(data, A, "signed_features", k, hp, cfg)
             _, _, cert_fields = mro.maybe_compute_certificate(cfg, cluster, A)
             w, lam, clustered_obj, solve_time, used_solver, status = mro.solve_mro_svm_cvxpy(
-                cluster.centers, cluster.weights, rho, kappa, solver_preference=solver,
+                cluster.centers, cluster.weights, rho, kappa, solver_preference=solver, **domain_kwargs,
             )
             stats = mro.MROStats()
             _finalize_mro_stats(stats, cluster, k_ratio, solve_time, used_solver, status, cert_fields)
@@ -561,6 +576,8 @@ class LogisticAdapter(BaseModelAdapter):
         row.update({
             "objective": float(obj),
             "train_objective": float(obj),
+            "_w": np.asarray(w, dtype=np.float64).copy(),
+            "_lambda": float(lam),
             "T_size": int(support_size),
             "T_ratio": float(support_size / data.n_train),
             "C_size": int(support_size if method == "dualcore_cvxpy" else 0),
@@ -582,9 +599,10 @@ class LogisticAdapter(BaseModelAdapter):
         hp = _hyperparameters_for_rho(cfg, rho)
         max_active_ratio = hp.get("max_active_ratio", 0.30)
         max_add = hp.get("p2l_max_add", int(math.ceil(max_active_ratio * data.n_train)))
+        domain_kwargs = _certificate_domain_kwargs(cfg)
 
         if method == "full_cvxpy":
-            w, lam, obj, stats = self.module.solve_full_cvxpy(data.X_train, data.y_train, kappa, rho, solver_preference=solver)
+            w, lam, obj, stats = self.module.solve_full_cvxpy(data.X_train, data.y_train, kappa, rho, solver_preference=solver, **domain_kwargs)
             return self._row(method, rho, data, w, lam, obj, stats, np.arange(data.n_train), kappa)
 
         if method == "dualcore_cvxpy":
@@ -592,7 +610,7 @@ class LogisticAdapter(BaseModelAdapter):
                 data.X_train, data.y_train, kappa, rho, hp.get("coreset_ratio", 0.10), solver_preference=solver, seed=seed,
             )
             w, lam, _, solve_stats = self.module.solve_weighted_cvxpy(
-                data.X_train[C], data.y_train[C], weights, kappa, rho, solver_preference=solver,
+                data.X_train[C], data.y_train[C], weights, kappa, rho, solver_preference=solver, **domain_kwargs,
             )
             solve_stats.construct_time = construct_stats.construct_time
             solve_stats.anchor_time = construct_stats.anchor_time
@@ -668,7 +686,7 @@ class LogisticAdapter(BaseModelAdapter):
             cluster = self._cached_mro_cluster(data, A, "signed_features", k, hp, cfg)
             _, _, cert_fields = mro.maybe_compute_certificate(cfg, cluster, A)
             w, lam, clustered_obj, solve_time, used_solver, status = mro.solve_mro_logistic_cvxpy(
-                cluster.centers, cluster.weights, rho, kappa, solver_preference=solver,
+                cluster.centers, cluster.weights, rho, kappa, solver_preference=solver, **domain_kwargs,
             )
             stats = mro.MROStats()
             _finalize_mro_stats(stats, cluster, k_ratio, solve_time, used_solver, status, cert_fields)

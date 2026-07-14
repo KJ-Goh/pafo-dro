@@ -374,6 +374,8 @@ def solve_mro_svm_cvxpy(
     *,
     solver_preference: str = "MOSEK",
     ridge_gamma: float = 0.0,
+    w_radius: float | None = None,
+    lambda_cap: float | None = None,
 ) -> tuple[np.ndarray, float, float, float, str, str]:
     Abar = np.asarray(Abar, dtype=np.float64)
     weights = _normalize_weights(weights)
@@ -388,6 +390,10 @@ def solve_mro_svm_cvxpy(
         s >= 1 + margin - float(kappa) * lam,
         cp.norm(w, 2) <= lam,
     ]
+    if w_radius is not None:
+        constraints.append(cp.norm(w, 2) <= float(w_radius))
+    if lambda_cap is not None:
+        constraints.append(lam <= float(lambda_cap))
     objective = float(rho) * lam + weights @ s
     if ridge_gamma > 0.0:
         objective += 0.5 * float(ridge_gamma) * cp.sum_squares(w)
@@ -409,6 +415,8 @@ def solve_mro_logistic_cvxpy(
     *,
     solver_preference: str = "MOSEK",
     ridge_gamma: float = 0.0,
+    w_radius: float | None = None,
+    lambda_cap: float | None = None,
 ) -> tuple[np.ndarray, float, float, float, str, str]:
     Abar = np.asarray(Abar, dtype=np.float64)
     weights = _normalize_weights(weights)
@@ -422,6 +430,10 @@ def solve_mro_logistic_cvxpy(
         s >= cp.logistic(margin) - float(kappa) * lam,
         cp.norm(w, 2) <= lam,
     ]
+    if w_radius is not None:
+        constraints.append(cp.norm(w, 2) <= float(w_radius))
+    if lambda_cap is not None:
+        constraints.append(lam <= float(lambda_cap))
     objective = float(rho) * lam + weights @ s
     if ridge_gamma > 0.0:
         objective += 0.5 * float(ridge_gamma) * cp.sum_squares(w)
@@ -444,6 +456,7 @@ def solve_mro_epsilon_regression_cvxpy(
     *,
     solver_preference: str = "MOSEK",
     ridge_gamma: float = 0.0,
+    theta_radius: float | None = None,
 ) -> tuple[np.ndarray, float, float, float, str, str]:
     Xbar = np.asarray(Xbar, dtype=np.float64)
     ybar = np.asarray(ybar, dtype=np.float64).reshape(-1)
@@ -458,6 +471,8 @@ def solve_mro_epsilon_regression_cvxpy(
         s >= resid - float(eps_loss),
         s >= -resid - float(eps_loss),
     ]
+    if theta_radius is not None:
+        constraints.append(cp.norm(cp.hstack([beta, bias]), 2) <= float(theta_radius))
     penalty = float(rho) * cp.norm(cp.hstack([beta, -1.0]), 2)
     objective = weights @ s + penalty
     if ridge_gamma > 0.0:
@@ -481,6 +496,7 @@ def solve_mro_huber_regression_cvxpy(
     *,
     solver_preference: str = "MOSEK",
     ridge_gamma: float = 0.0,
+    theta_radius: float | None = None,
 ) -> tuple[np.ndarray, float, float, float, str, str]:
     Xbar = np.asarray(Xbar, dtype=np.float64)
     ybar = np.asarray(ybar, dtype=np.float64).reshape(-1)
@@ -495,7 +511,10 @@ def solve_mro_huber_regression_cvxpy(
     objective = weights @ huber_terms + penalty
     if ridge_gamma > 0.0:
         objective += 0.5 * float(ridge_gamma) * cp.sum_squares(beta)
-    prob = cp.Problem(cp.Minimize(objective))
+    constraints = []
+    if theta_radius is not None:
+        constraints.append(cp.norm(cp.hstack([beta, bias]), 2) <= float(theta_radius))
+    prob = cp.Problem(cp.Minimize(objective), constraints)
     t0 = time.perf_counter()
     solver = _try_cvxpy_solve(prob, solver_preference)
     solve_time = time.perf_counter() - t0

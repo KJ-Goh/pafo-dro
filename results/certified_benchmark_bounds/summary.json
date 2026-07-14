@@ -1,0 +1,289 @@
+{
+  "tasks": [
+    {
+      "csv": "results/certified_benchmark_bounds/logistic_letter_ij/certificate_results.csv",
+      "deviations": [
+        "clean-certificate empirical DUALCORE/MRO CVX solves enforce configured compact caps; PAFO is audited against the same domain and fails closed if outside it; MRO population certificate is fail-closed for logistic: unsupported_original_centroid_assumptions_discrete_labels; Gao classification certificate is fail-closed for logistic: unsupported_for_finite_label_cost_without_label_preserving_objective; DUALCORE theorem construction is fail-closed unless proof constants/H_lower are instantiated"
+      ],
+      "dualcore_certificate_valid": 0,
+      "dualcore_parameter_boundary_hits": 3,
+      "dualcore_theta_norm": {
+        "max": 9.999999998525889,
+        "min": 1.0608303700581194
+      },
+      "failure_reasons": {
+        "dualcore": [
+          "DUALCORE proof-constant instantiation and certified positive H_lower are not yet available for this task/run"
+        ],
+        "gao": [
+          "Gao classification specialization is unsupported for the current finite-label-cost robust classification objective."
+        ],
+        "mro": [
+          "Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support."
+        ]
+      },
+      "gao_certificate_valid": 0,
+      "gao_mean_bound": {
+        "max": null,
+        "min": null
+      },
+      "gao_ramp_bound": {
+        "max": null,
+        "min": null
+      },
+      "has_parameter_domain_manifest": true,
+      "has_provenance": true,
+      "has_support_manifest": true,
+      "jsonl": "results/certified_benchmark_bounds/logistic_letter_ij/certificate_results.jsonl",
+      "mean_gaps": {
+        "pafo_minus_dualcore_accuracy": 0.010497489730716498,
+        "pafo_minus_dualcore_rmse": null,
+        "pafo_minus_mro_accuracy": 0.004564125969876701,
+        "pafo_minus_mro_rmse": null
+      },
+      "mro_certificate_valid": 0,
+      "mro_parameter_boundary_hits": 4,
+      "mro_theta_norm": {
+        "max": 9.99999999980874,
+        "min": 1.50276515019721
+      },
+      "pafo_bound": {
+        "max": 0.4808895251435923,
+        "min": 0.3994520609235922
+      },
+      "pafo_confidence": {
+        "max": 0.95,
+        "min": 0.95
+      },
+      "pafo_valid": 7,
+      "parameter_boundary_hits": 0,
+      "rows": 7,
+      "task": "logistic_letter_ij",
+      "theta_norm": {
+        "max": 2.579228987128227,
+        "min": 0.5550615666467119
+      },
+      "wins": {
+        "dualcore_accuracy": 6,
+        "dualcore_rmse": 0,
+        "dualcore_runtime": 7,
+        "mro_accuracy": 5,
+        "mro_rmse": 0,
+        "mro_runtime": 7
+      }
+    },
+    {
+      "csv": "results/certified_benchmark_bounds/svm_mnist/certificate_results.csv",
+      "deviations": [
+        "clean-certificate empirical DUALCORE/MRO CVX solves enforce configured compact caps; PAFO is audited against the same domain and fails closed if outside it; MRO population certificate is fail-closed for svm: unsupported_original_centroid_assumptions_discrete_labels; Gao classification certificate is fail-closed for svm: unsupported_for_finite_label_cost_without_label_preserving_objective; DUALCORE theorem construction is fail-closed unless proof constants/H_lower are instantiated"
+      ],
+      "dualcore_certificate_valid": 0,
+      "dualcore_parameter_boundary_hits": 0,
+      "dualcore_theta_norm": {
+        "max": 7.312301969622352,
+        "min": 0.9972690583983116
+      },
+      "failure_reasons": {
+        "dualcore": [
+          "DUALCORE proof-constant instantiation and certified positive H_lower are not yet available for this task/run"
+        ],
+        "gao": [
+          "Gao classification specialization is unsupported for the current finite-label-cost robust classification objective."
+        ],
+        "mro": [
+          "Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support."
+        ]
+      },
+      "gao_certificate_valid": 0,
+      "gao_mean_bound": {
+        "max": null,
+        "min": null
+      },
+      "gao_ramp_bound": {
+        "max": null,
+        "min": null
+      },
+      "has_parameter_domain_manifest": true,
+      "has_provenance": true,
+      "has_support_manifest": true,
+      "jsonl": "results/certified_benchmark_bounds/svm_mnist/certificate_results.jsonl",
+      "mean_gaps": {
+        "pafo_minus_dualcore_accuracy": 0.0006604583581004686,
+        "pafo_minus_dualcore_rmse": null,
+        "pafo_minus_mro_accuracy": -0.0005944125222904535,
+        "pafo_minus_mro_rmse": null
+      },
+      "mro_certificate_valid": 0,
+      "mro_parameter_boundary_hits": 0,
+      "mro_theta_norm": {
+        "max": 3.3998435332154666,
+        "min": 0.9796904877181049
+      },
+      "pafo_bound": {
+        "max": 0.1577196461077759,
+        "min": 0.1133318038532633
+      },
+      "pafo_confidence": {
+        "max": 0.95,
+        "min": 0.95
+      },
+      "pafo_valid": 7,
+      "parameter_boundary_hits": 0,
+      "rows": 7,
+      "task": "svm_mnist",
+      "theta_norm": {
+        "max": 1.691840574355006,
+        "min": 0.9636558307069292
+      },
+      "wins": {
+        "dualcore_accuracy": 5,
+        "dualcore_rmse": 0,
+        "dualcore_runtime": 7,
+        "mro_accuracy": 2,
+        "mro_rmse": 0,
+        "mro_runtime": 7
+      }
+    },
+    {
+      "csv": "results/certified_benchmark_bounds/huber_appliances_energy/certificate_results.csv",
+      "deviations": [
+        "clean-certificate empirical DUALCORE/MRO CVX solves enforce configured compact caps; PAFO is audited against the same domain and fails closed if outside it; MRO population certificate is fail-closed because no theorem-valid base Wasserstein radius backend is supplied; DUALCORE theorem construction is fail-closed unless proof constants/H_lower are instantiated"
+      ],
+      "dualcore_certificate_valid": 0,
+      "dualcore_parameter_boundary_hits": 0,
+      "dualcore_theta_norm": {
+        "max": 0.9616843081008744,
+        "min": 0.7948518782028738
+      },
+      "failure_reasons": {
+        "dualcore": [
+          "DUALCORE proof-constant instantiation and certified positive H_lower are not yet available for this task/run"
+        ],
+        "gao": [],
+        "mro": [
+          "MRO paper leaves epsilon_n(beta) to an external concentration theorem; no certified backend supplied"
+        ]
+      },
+      "gao_certificate_valid": 7,
+      "gao_mean_bound": {
+        "max": 0.6235311837041274,
+        "min": 0.5792765043976309
+      },
+      "gao_ramp_bound": {
+        "max": 1.0,
+        "min": 1.0
+      },
+      "has_parameter_domain_manifest": true,
+      "has_provenance": true,
+      "has_support_manifest": true,
+      "jsonl": "results/certified_benchmark_bounds/huber_appliances_energy/certificate_results.jsonl",
+      "mean_gaps": {
+        "pafo_minus_dualcore_accuracy": null,
+        "pafo_minus_dualcore_rmse": -1.123170728695253,
+        "pafo_minus_mro_accuracy": null,
+        "pafo_minus_mro_rmse": 0.9803821435054171
+      },
+      "mro_certificate_valid": 0,
+      "mro_parameter_boundary_hits": 0,
+      "mro_theta_norm": {
+        "max": 1.077950437175056,
+        "min": 0.7636037302069607
+      },
+      "pafo_bound": {
+        "max": 0.3585242872024719,
+        "min": 0.2527290065192436
+      },
+      "pafo_confidence": {
+        "max": 0.95,
+        "min": 0.95
+      },
+      "pafo_valid": 7,
+      "parameter_boundary_hits": 0,
+      "rows": 7,
+      "task": "huber_appliances_energy",
+      "theta_norm": {
+        "max": 0.8287330394561928,
+        "min": 0.721769929010366
+      },
+      "wins": {
+        "dualcore_accuracy": 0,
+        "dualcore_rmse": 7,
+        "dualcore_runtime": 7,
+        "mro_accuracy": 0,
+        "mro_rmse": 1,
+        "mro_runtime": 7
+      }
+    },
+    {
+      "csv": "results/certified_benchmark_bounds/eps_superconductivity/certificate_results.csv",
+      "deviations": [
+        "clean-certificate empirical DUALCORE/MRO CVX solves enforce configured compact caps; PAFO is audited against the same domain and fails closed if outside it; MRO population certificate is fail-closed because no theorem-valid base Wasserstein radius backend is supplied; DUALCORE theorem construction is fail-closed unless proof constants/H_lower are instantiated"
+      ],
+      "dualcore_certificate_valid": 0,
+      "dualcore_parameter_boundary_hits": 0,
+      "dualcore_theta_norm": {
+        "max": 4.644600149049002,
+        "min": 0.7256835407514965
+      },
+      "failure_reasons": {
+        "dualcore": [
+          "DUALCORE proof-constant instantiation and certified positive H_lower are not yet available for this task/run"
+        ],
+        "gao": [],
+        "mro": [
+          "MRO paper leaves epsilon_n(beta) to an external concentration theorem; no certified backend supplied"
+        ]
+      },
+      "gao_certificate_valid": 7,
+      "gao_mean_bound": {
+        "max": 7.65888280181077,
+        "min": 7.056863236686656
+      },
+      "gao_ramp_bound": {
+        "max": 1.0,
+        "min": 1.0
+      },
+      "has_parameter_domain_manifest": true,
+      "has_provenance": true,
+      "has_support_manifest": true,
+      "jsonl": "results/certified_benchmark_bounds/eps_superconductivity/certificate_results.jsonl",
+      "mean_gaps": {
+        "pafo_minus_dualcore_accuracy": null,
+        "pafo_minus_dualcore_rmse": 2.2666909216307753,
+        "pafo_minus_mro_accuracy": null,
+        "pafo_minus_mro_rmse": 1.874725961471324
+      },
+      "mro_certificate_valid": 0,
+      "mro_parameter_boundary_hits": 0,
+      "mro_theta_norm": {
+        "max": 4.540910875348733,
+        "min": 0.6904984310943358
+      },
+      "pafo_bound": {
+        "max": 0.5519982977286199,
+        "min": 0.2877248474950887
+      },
+      "pafo_confidence": {
+        "max": 0.95,
+        "min": 0.95
+      },
+      "pafo_valid": 7,
+      "parameter_boundary_hits": 0,
+      "rows": 7,
+      "task": "eps_superconductivity",
+      "theta_norm": {
+        "max": 0.5741329129660826,
+        "min": 0.3526462398491601
+      },
+      "wins": {
+        "dualcore_accuracy": 0,
+        "dualcore_rmse": 0,
+        "dualcore_runtime": 7,
+        "mro_accuracy": 0,
+        "mro_rmse": 0,
+        "mro_runtime": 7
+      }
+    }
+  ],
+  "track": "clean_certificate"
+}

@@ -101,3 +101,52 @@ hyperparameters:
     target_growth_batch: 96
     residual_schedule: constant
     invariant_tolerance: 1.0e-09
+certificate_track:
+  output_dir: results/certified_benchmark_bounds/svm_mnist
+  pilot_fraction: 0.1
+  delta: 0.05
+  confidence_mode: marginal
+  num_claims: 1
+  parameter_radius: 10.0
+  lambda_cap: null
+  ramp_width: 0.1
+  hyperparameters:
+    stop_quantile: 1.0
+    do_polish: false
+    polish_steps: 0
+    final_polish_steps: 0
+    proximal_bundle:
+      proximal_eta: 0.5
+      max_bundle_iterations: 140
+      master_max_iterations: 2000
+      gap_negative_tolerance: 1.0e-06
+      predicted_reduction_tolerance: 1.0e-07
+    oracle_safe_prefix:
+      correction_residual_fraction: 0.01
+  rho_hyperparameters:
+    0.03162277660168379:
+      bootstrap_batch: 640
+      bootstrap_min_T: 640
+      proximal_bundle:
+        proximal_eta: 2.0
+        max_bundle_iterations: 100
+        master_max_iterations: 1600
+        gap_negative_tolerance: 1.0e-06
+        predicted_reduction_tolerance: 1.0e-07
+      oracle_safe_prefix:
+        initial_selected_size: 640
+        target_growth_batch: 96
+        correction_residual_fraction: 0.03
+    0.1:
+      bootstrap_batch: 896
+      bootstrap_min_T: 896
+      proximal_bundle:
+        proximal_eta: 0.5
+        max_bundle_iterations: 100
+        master_max_iterations: 1600
+        gap_negative_tolerance: 1.0e-06
+        predicted_reduction_tolerance: 1.0e-07
+      oracle_safe_prefix:
+        initial_selected_size: 896
+        target_growth_batch: 96
+        correction_residual_fraction: 0.03

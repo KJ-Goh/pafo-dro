@@ -951,6 +951,7 @@ def _weighted_huber_objective_cvxpy(
     theta0=None,
     solver_preference: str = "MOSEK",
     verbose: bool = False,
+    theta_radius: float | None = None,
 ):
     n, d = X.shape
     weights = np.asarray(weights, dtype=np.float64).reshape(-1)
@@ -971,7 +972,10 @@ def _weighted_huber_objective_cvxpy(
     weighted_huber = cp.sum(cp.multiply(weights, 0.5 * cp.huber(residuals, delta)))
     dro_reg = rho * delta * cp.norm(cp.hstack([beta, np.array([1.0])]), 2)
     ridge = 0.5 * l2 * cp.sum_squares(beta)
-    prob = cp.Problem(cp.Minimize(weighted_huber + dro_reg + ridge))
+    constraints = []
+    if theta_radius is not None:
+        constraints.append(cp.norm(cp.hstack([beta, bias]), 2) <= float(theta_radius))
+    prob = cp.Problem(cp.Minimize(weighted_huber + dro_reg + ridge), constraints)
 
     if theta0 is not None:
         beta0, bias0 = unpack(theta0)
@@ -1503,6 +1507,7 @@ def weighted_coreset_cvxpy_baseline(
     solver_preference: str = "MOSEK",
     theta_anchor=None,
     verbose: bool = False,
+    theta_radius: float | None = None,
 ):
     n = X.shape[0]
     stats = TimerStats()
@@ -1539,6 +1544,7 @@ def weighted_coreset_cvxpy_baseline(
         theta0=theta_anchor,
         solver_preference=solver_preference,
         verbose=verbose,
+        theta_radius=theta_radius,
     )
     stats.solve_time = solve_time
     stats.solve_calls = 1

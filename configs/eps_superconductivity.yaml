@@ -29,6 +29,62 @@ model:
 solver:
   preference: MOSEK
   strict: false
+certificate_track:
+  output_dir: results/certified_benchmark_bounds/eps_superconductivity
+  pilot_fraction: 0.1
+  clip_quantile: 0.0
+  delta: 0.05
+  confidence_mode: marginal
+  num_claims: 1
+  parameter_radius: 10.0
+  lambda_cap: null
+  ramp_width: 0.1
+  hyperparameters:
+    bootstrap_batch: 4096
+    bootstrap_min_T: 4096
+    proximal_bundle:
+      proximal_eta: 1.0
+      max_bundle_iterations: 80
+      master_max_iterations: 1600
+      gap_negative_tolerance: 1.0e-06
+      predicted_reduction_tolerance: 1.0e-07
+    tau_policy:
+      type: max_absolute_residual
+      maximum_absolute_residual: 1.0
+    oracle_safe_prefix:
+      initial_selected_size: 4096
+      target_growth_batch: 128
+  rho_hyperparameters:
+    0.01:
+      bootstrap_batch: 8192
+      bootstrap_min_T: 8192
+      proximal_bundle:
+        proximal_eta: 0.5
+        max_bundle_iterations: 100
+        master_max_iterations: 2000
+        gap_negative_tolerance: 1.0e-06
+        predicted_reduction_tolerance: 1.0e-07
+      tau_policy:
+        type: max_absolute_residual
+        maximum_absolute_residual: 1.0
+      oracle_safe_prefix:
+        initial_selected_size: 8192
+        target_growth_batch: 128
+    0.1:
+      bootstrap_batch: 8192
+      bootstrap_min_T: 8192
+      proximal_bundle:
+        proximal_eta: 4.0
+        max_bundle_iterations: 100
+        master_max_iterations: 2000
+        gap_negative_tolerance: 1.0e-06
+        predicted_reduction_tolerance: 1.0e-07
+      tau_policy:
+        type: max_absolute_residual
+        maximum_absolute_residual: 2.0
+      oracle_safe_prefix:
+        initial_selected_size: 8192
+        target_growth_batch: 128
 methods:
 - full_cvxpy
 - dualcore_cvxpy

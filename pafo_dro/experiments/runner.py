@@ -120,6 +120,15 @@ def write_results(rows: list[dict[str, Any]], cfg: dict[str, Any]) -> Path:
             writer.writerows(trace_rows)
     meta_path = output_dir / "config_resolved.json"
     meta_path.write_text(json.dumps(cfg, indent=2, sort_keys=True), encoding="utf-8")
+    track_meta_path = output_dir / "track_metadata.json"
+    track_meta = {
+        "track": "attacked_performance",
+        "population_certificate_valid": False,
+        "reason": "adaptive attacked training and clean evaluation distributions differ",
+        "certificate_track_source": False,
+        "empirical_dualcore_label": "dualcore_empirical",
+    }
+    track_meta_path.write_text(json.dumps(track_meta, indent=2, sort_keys=True), encoding="utf-8")
     return path
 
 

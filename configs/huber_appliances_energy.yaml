@@ -29,6 +29,74 @@ model:
 solver:
   preference: MOSEK
   strict: false
+certificate_track:
+  output_dir: results/certified_benchmark_bounds/huber_appliances_energy
+  pilot_fraction: 0.1
+  clip_quantile: 0.0
+  delta: 0.05
+  confidence_mode: marginal
+  num_claims: 1
+  parameter_radius: 10.0
+  lambda_cap: null
+  ramp_width: 0.1
+  hyperparameters:
+    proximal_bundle:
+      proximal_eta: 2.0
+    tau_policy:
+      type: max_absolute_residual
+      maximum_absolute_residual: 0.2
+    oracle_safe_prefix:
+      target_growth_batch: 96
+  rho_hyperparameters:
+    0.0001:
+      bootstrap_batch: 512
+      bootstrap_min_T: 512
+      proximal_bundle:
+        proximal_eta: 2.0
+      tau_policy:
+        type: max_absolute_residual
+        maximum_absolute_residual: 0.12
+      oracle_safe_prefix:
+        initial_selected_size: 512
+        target_growth_batch: 128
+    0.00031622776601683794:
+      bootstrap_batch: 1024
+      bootstrap_min_T: 1024
+      proximal_bundle:
+        proximal_eta: 5.0
+        max_bundle_iterations: 60
+        master_max_iterations: 1200
+      tau_policy:
+        type: max_absolute_residual
+        maximum_absolute_residual: 0.22
+      oracle_safe_prefix:
+        initial_selected_size: 1024
+        target_growth_batch: 96
+    0.001:
+      bootstrap_batch: 768
+      bootstrap_min_T: 768
+      proximal_bundle:
+        proximal_eta: 3.0
+      tau_policy:
+        type: max_absolute_residual
+        maximum_absolute_residual: 0.2
+      oracle_safe_prefix:
+        initial_selected_size: 768
+        target_growth_batch: 96
+    0.1:
+      bootstrap_batch: 512
+      bootstrap_min_T: 512
+      tau_policy:
+        type: max_absolute_residual
+        maximum_absolute_residual: 0.2
+      oracle_safe_prefix:
+        initial_selected_size: 512
+        target_growth_batch: 96
+      proximal_bundle:
+        proximal_eta: 3.0
+        master_gap_abs_tol: 3.0e-04
+        master_gap_rel_tol: 3.0e-04
+        master_dual_kkt_tol: 2.0e-03
 methods:
 - full_cvxpy
 - dualcore_cvxpy

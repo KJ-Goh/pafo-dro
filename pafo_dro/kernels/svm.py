@@ -226,6 +226,8 @@ def solve_full_cvxpy(
     kappa: float,
     rho: float,
     solver_preference: str = "MOSEK",
+    w_radius: float | None = None,
+    lambda_cap: float | None = None,
 ) -> tuple[np.ndarray, float, float, TimerStats]:
     N, d = X.shape
     stats = TimerStats()
@@ -242,6 +244,10 @@ def solve_full_cvxpy(
         cp.norm(w, 2) <= lam,
         s >= 0,
     ]
+    if w_radius is not None:
+        constraints.append(cp.norm(w, 2) <= float(w_radius))
+    if lambda_cap is not None:
+        constraints.append(lam <= float(lambda_cap))
     obj = cp.Minimize(rho * lam + cp.sum(s) / N)
     prob = cp.Problem(obj, constraints)
 
@@ -453,6 +459,8 @@ def solve_weighted_cvxpy(
     kappa: float,
     rho: float,
     solver_preference: str = "MOSEK",
+    w_radius: float | None = None,
+    lambda_cap: float | None = None,
 ) -> tuple[np.ndarray, float, float, TimerStats]:
     M, d = X.shape
     weights = np.asarray(weights, dtype=np.float64).reshape(-1)
@@ -470,6 +478,10 @@ def solve_weighted_cvxpy(
         cp.norm(w, 2) <= lam,
         s >= 0,
     ]
+    if w_radius is not None:
+        constraints.append(cp.norm(w, 2) <= float(w_radius))
+    if lambda_cap is not None:
+        constraints.append(lam <= float(lambda_cap))
     obj = cp.Minimize(rho * lam + weights @ s)
     prob = cp.Problem(obj, constraints)
 
