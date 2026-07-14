@@ -227,6 +227,8 @@ def _mro_cluster_kwargs(cfg: dict[str, Any], hp: dict[str, Any]) -> dict[str, An
 
 
 def _certificate_domain_kwargs(cfg: dict[str, Any]) -> dict[str, float]:
+    if cfg.get("_track") != "clean_certificate":
+        return {}
     cert_cfg = cfg.get("certificate_track", {}) or {}
     if not cert_cfg:
         return {}

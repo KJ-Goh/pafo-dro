@@ -454,6 +454,7 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
     cfg = dict(cfg)
     cfg["certificate_track"] = cert_cfg
     clean_cfg = json.loads(json.dumps(cfg))
+    clean_cfg["_track"] = "clean_certificate"
     clean_cfg.setdefault("dataset", {})
     clean_cfg["dataset"]["attack"] = {"mode": "clean"}
     if cert_cfg.get("hyperparameters"):
@@ -687,6 +688,7 @@ def run_certificate_experiment(cfg: dict[str, Any], rho_override: list[float] | 
     cfg = dict(cfg)
     cfg["certificate_track"] = cert_cfg
     clean_cfg = json.loads(json.dumps(cfg))
+    clean_cfg["_track"] = "clean_certificate"
     clean_cfg.setdefault("dataset", {})
     clean_cfg["dataset"]["attack"] = {"mode": "clean"}
     if cert_cfg.get("hyperparameters"):
