@@ -1,0 +1,174 @@
+experiment:
+  name: eps_superconductivity
+  seed: 0
+  output_dir: results/eps_superconductivity
+  results_file: results.csv
+dataset:
+  name: superconductivity
+  local_path: data/superconductivty+data/train.csv
+  test_size: 0.2
+  attack:
+    mode: gaussian_tube_boundary_target
+    gaussian_feature_std: 0.25
+    random_target_fraction: 0.1
+    random_target_std: 2.0
+    tube_boundary_fraction: 0.1
+    leverage_fraction: 0.1
+    leverage_target_strength: 2.0
+    outlier_fraction: 0.0
+    seed: 123
+model:
+  name: eps_regression
+  epsilon: 0.5
+  l2: 1.0e-08
+  rho_grid:
+    type: logspace
+    start: -4
+    stop: -1
+    num: 7
+solver:
+  preference: MOSEK
+  strict: false
+certificate_track:
+  output_dir: results/certified_benchmark_bounds/eps_superconductivity
+  pilot_fraction: 0.1
+  clip_quantile: 0.0
+  delta: 0.05
+  confidence_mode: marginal
+  num_claims: 1
+  parameter_radius: 10.0
+  lambda_cap: null
+  ramp_width: 0.1
+  hyperparameters:
+    bootstrap_batch: 4096
+    bootstrap_min_T: 4096
+    proximal_bundle:
+      proximal_eta: 1.0
+      max_bundle_iterations: 80
+      master_max_iterations: 1600
+      gap_negative_tolerance: 1.0e-06
+      predicted_reduction_tolerance: 1.0e-07
+    tau_policy:
+      type: max_absolute_residual
+      maximum_absolute_residual: 1.0
+    oracle_safe_prefix:
+      initial_selected_size: 4096
+      target_growth_batch: 128
+  rho_hyperparameters:
+    0.01:
+      bootstrap_batch: 8192
+      bootstrap_min_T: 8192
+      proximal_bundle:
+        proximal_eta: 0.5
+        max_bundle_iterations: 100
+        master_max_iterations: 2000
+        gap_negative_tolerance: 1.0e-06
+        predicted_reduction_tolerance: 1.0e-07
+      tau_policy:
+        type: max_absolute_residual
+        maximum_absolute_residual: 1.0
+      oracle_safe_prefix:
+        initial_selected_size: 8192
+        target_growth_batch: 128
+    0.1:
+      bootstrap_batch: 8192
+      bootstrap_min_T: 8192
+      proximal_bundle:
+        proximal_eta: 4.0
+        max_bundle_iterations: 100
+        master_max_iterations: 2000
+        gap_negative_tolerance: 1.0e-06
+        predicted_reduction_tolerance: 1.0e-07
+      tau_policy:
+        type: max_absolute_residual
+        maximum_absolute_residual: 2.0
+      oracle_safe_prefix:
+        initial_selected_size: 8192
+        target_growth_batch: 128
+methods:
+- full_cvxpy
+- dualcore_cvxpy
+- p2l_cvxpy
+- MRO-CVX-same-rho
+- pafo
+hyperparameters:
+  coreset_ratio: 0.15
+  mro:
+    selected_main_ratio: 0.15
+    k_ratios:
+    - 0.01
+    - 0.025
+    - 0.05
+    - 0.1
+    - 0.15
+    - 0.25
+    - 0.5
+    include_k_full_sanity: true
+    use_adjusted_rho: false
+    kmeans_n_init: 10
+    deterministic_kmeans: true
+    exact_if_full: true
+    include_clustering_time_in_total: true
+  tau_score: 0.12
+  score_mode: tube_excess
+  pafo_variant: selected_prefix_preferent
+  pafo_batching: oracle_residual_budget_safe_prefix
+  correction_optimizer: proximal_bundle
+  proximal_bundle:
+    proximal_eta: 0.2
+    serious_beta: 0.2
+    bundle_memory_policy: centre_plus_recent
+    max_bundle_cuts: 32
+    max_bundle_iterations: 60
+    master_step_scale: 1.0
+    master_max_iterations: 1000
+    master_gap_abs_tol: 3.0e-03
+    master_gap_rel_tol: 3.0e-03
+    master_dual_kkt_tol: 2.0e-02
+    feasibility_tolerance: 1.0e-08
+    lower_model_tolerance: 1.0e-07
+    gap_negative_tolerance: 1.0e-07
+    predicted_reduction_tolerance: 1.0e-06
+    stall_point_tolerance: 1.0e-09
+    max_stalled_bundle_iterations: 3
+    transport_bundle: true
+  residual_budget:
+    target_residual_fraction: 0.25
+    max_batch_absolute: null
+    numerical_eps: 1.0e-12
+    invariant_tolerance: 1.0e-09
+  J_max: 10000
+  residual_check_every: 1
+  stop_rule: max
+  p2l_add_batch: 1024
+  K_inner: 160
+  step_scale: 0.8
+  inner_batch_size: 2048
+  final_polish_mode: adam
+  final_polish_steps: 0
+  final_polish_batch: 2048
+  final_polish_step_scale: 0.05
+  final_adam_lr: 0.005
+  final_adam_lr_decay: 0.0
+  final_lbfgs_maxiter: 50
+  final_lbfgs_ftol: 1.0e-09
+  final_lbfgs_gtol: 1.0e-06
+  warm_start_mode: zero
+  pafo_tau_floor: 1.0e-12
+  bootstrap_outer_iters: 1
+  bootstrap_batch: 512
+  bootstrap_min_T: 512
+  bootstrap_strategy: top_prefix
+  trust_eps: 1.0e-06
+  ratio_clip: 10.0
+  tau_policy:
+    type: max_absolute_residual
+    maximum_absolute_residual: 0.4
+  oracle_safe_prefix:
+    initial_selected_size: 512
+    initial_selection_strategy: fixed_prefix
+    residual_policy: correction_target_plus_growth
+    correction_residual_fraction: 0.01
+    target_growth_batch: 512
+    residual_schedule: constant
+    invariant_tolerance: 1.0e-09

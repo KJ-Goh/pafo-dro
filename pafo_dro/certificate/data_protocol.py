@@ -23,11 +23,17 @@ class SupportManifest:
     feature_radius: float
     joint_radius: float | None
     transform_description: str
+    metric_name: str = "l2"
+    center: np.ndarray | None = None
+    enclosing_radius: float | None = None
+    label_values: tuple[float, ...] | None = None
+    label_mismatch_cost: float | None = None
 
     def to_json_dict(self) -> dict[str, Any]:
         out = asdict(self)
         out["lower"] = self.lower.tolist()
         out["upper"] = self.upper.tolist()
+        out["center"] = None if self.center is None else self.center.tolist()
         return out
 
 
@@ -98,6 +104,8 @@ class PilotTransform:
             upper = np.full(d, 1.0, dtype=np.float64)
             feature_radius = float(np.sqrt(d))
             joint_radius = None
+        center = 0.5 * (lower + upper)
+        enclosing_radius = float(0.5 * np.linalg.norm(upper - lower))
         return SupportManifest(
             dimension=int(lower.size),
             lower=lower,
@@ -107,6 +115,11 @@ class PilotTransform:
             feature_radius=feature_radius,
             joint_radius=joint_radius,
             transform_description=self.description,
+            metric_name="l2",
+            center=center,
+            enclosing_radius=enclosing_radius,
+            label_values=None if self.task == "regression" else (-1.0, 1.0),
+            label_mismatch_cost=None,
         )
 
 

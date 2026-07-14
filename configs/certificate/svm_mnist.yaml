@@ -1,0 +1,152 @@
+experiment:
+  name: svm_mnist
+  seed: 0
+  output_dir: results/svm_mnist_preferent
+  results_file: results.csv
+dataset:
+  name: mnist_1v7
+  local_path: data/processed/mnist_1v7/mnist_1v7.npz
+  attack:
+    mode: gaussian_boundary_label_flip
+    gaussian_noise_std: 1.0
+    random_label_flip_fraction: 0.1
+    boundary_label_flip_fraction: 0.1
+    seed: 123
+model:
+  name: svm
+  kappa: 3.0
+  rho_grid:
+    type: logspace
+    start: -4
+    stop: -1
+    num: 7
+solver:
+  preference: MOSEK
+  strict: false
+methods:
+- full_cvxpy
+- dualcore_cvxpy
+- p2l_cvxpy
+- MRO-CVX-same-rho
+- pafo
+hyperparameters:
+  coreset_ratio: 0.15
+  mro:
+    selected_main_ratio: 0.15
+    k_ratios:
+    - 0.01
+    - 0.025
+    - 0.05
+    - 0.1
+    - 0.15
+    - 0.25
+    - 0.5
+    include_k_full_sanity: true
+    use_adjusted_rho: false
+    kmeans_n_init: 10
+    deterministic_kmeans: true
+    exact_if_full: true
+    include_clustering_time_in_total: true
+  tau: 0.7
+  stop_rule: max
+  p2l_add_batch: 512
+  pafo_variant: selected_prefix_preferent
+  pafo_batching: oracle_residual_budget_safe_prefix
+  correction_optimizer: proximal_bundle
+  proximal_bundle:
+    proximal_eta: 0.25
+    serious_beta: 0.2
+    bundle_memory_policy: centre_plus_recent
+    max_bundle_cuts: 32
+    max_bundle_iterations: 60
+    master_step_scale: 1.0
+    master_max_iterations: 1000
+    master_gap_abs_tol: 1.0e-03
+    master_gap_rel_tol: 1.0e-03
+    master_dual_kkt_tol: 1.0e-02
+    feasibility_tolerance: 1.0e-08
+    lower_model_tolerance: 1.0e-07
+    gap_negative_tolerance: 1.0e-07
+    predicted_reduction_tolerance: 1.0e-06
+    stall_point_tolerance: 1.0e-09
+    max_stalled_bundle_iterations: 3
+    transport_bundle: true
+  residual_budget:
+    target_residual_fraction: 0.1
+    max_batch_absolute: null
+    numerical_eps: 1.0e-12
+    invariant_tolerance: 1.0e-09
+  J_max: 10000
+  residual_check_every: 1
+  pafo_progress: selected_objective
+  pafo_tau_floor: 1.0e-12
+  proj_K_inner: 10
+  proj_eta0: 0.25
+  inner_batch_size: 512
+  polish_steps: 0
+  polish_batch: 512
+  polish_eta0: 0.05
+  bootstrap_outer_iters: 1
+  bootstrap_batch: 768
+  bootstrap_min_T: 768
+  bootstrap_strategy: top_prefix
+  tau_policy:
+    type: robust_slack
+    maximum_acceptable_slack: 0.25
+  oracle_safe_prefix:
+    initial_selected_size: 768
+    initial_selection_strategy: fixed_prefix
+    residual_policy: correction_target_plus_growth
+    correction_residual_fraction: 0.003
+    target_growth_batch: 96
+    residual_schedule: constant
+    invariant_tolerance: 1.0e-09
+certificate_track:
+  output_dir: results/certified_benchmark_bounds/svm_mnist
+  pilot_fraction: 0.1
+  delta: 0.05
+  confidence_mode: marginal
+  num_claims: 1
+  parameter_radius: 10.0
+  lambda_cap: 10.0
+  ramp_width: 0.1
+  hyperparameters:
+    stop_quantile: 1.0
+    do_polish: false
+    polish_steps: 0
+    final_polish_steps: 0
+    proximal_bundle:
+      proximal_eta: 0.5
+      max_bundle_iterations: 140
+      master_max_iterations: 2000
+      gap_negative_tolerance: 1.0e-06
+      predicted_reduction_tolerance: 1.0e-07
+    oracle_safe_prefix:
+      correction_residual_fraction: 0.01
+  rho_hyperparameters:
+    0.03162277660168379:
+      bootstrap_batch: 640
+      bootstrap_min_T: 640
+      proximal_bundle:
+        proximal_eta: 2.0
+        max_bundle_iterations: 100
+        master_max_iterations: 1600
+        gap_negative_tolerance: 1.0e-06
+        predicted_reduction_tolerance: 1.0e-07
+      oracle_safe_prefix:
+        initial_selected_size: 640
+        target_growth_batch: 96
+        correction_residual_fraction: 0.03
+    0.1:
+      bootstrap_batch: 896
+      bootstrap_min_T: 896
+      proximal_bundle:
+        proximal_eta: 0.5
+        max_bundle_iterations: 100
+        master_max_iterations: 1600
+        gap_negative_tolerance: 1.0e-06
+        predicted_reduction_tolerance: 1.0e-07
+      oracle_safe_prefix:
+        initial_selected_size: 896
+        target_growth_batch: 96
+        correction_residual_fraction: 0.03

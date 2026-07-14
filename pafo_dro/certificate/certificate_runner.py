@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -14,12 +14,21 @@ from pafo_dro.certificate.confidence import ConfidencePlan
 from pafo_dro.certificate.capabilities import capability_for_model
 from pafo_dro.certificate.data_protocol import CertificateData, load_clean_certificate_classification_data, load_clean_certificate_regression_data
 from pafo_dro.certificate.dualcore_theorem import unavailable_dualcore_certificate
-from pafo_dro.certificate.gao_theorem import gao_bound
-from pafo_dro.certificate.mro_theorem import exact_cluster_distortion, missing_base_radius_result
+from pafo_dro.certificate.gao_theorem import (
+    classification_loss_lipschitz_bound,
+    classification_score_parameter_envelope,
+    gao_theorem_bound,
+)
+from pafo_dro.certificate.mro_theorem import (
+    deterministic_support_base_radius,
+    exact_cluster_distortion,
+    mro_regression_bounds,
+)
 from pafo_dro.certificate.parameter_domain import parameter_domain_manifest
 from pafo_dro.certificate.pafo_bound import p2l_epsilon_bar
 from pafo_dro.certificate.ramp import ramp_lipschitz, ramp_values
-from pafo_dro.certificate.result_schema import CertificateResult, invalid_certificate
+from pafo_dro.certificate.result_schema import CertificateResult, CertifiedModelResult, TheoremBoundResult, invalid_certificate
+from pafo_dro.certificate.task_definition import build_certificate_task_definition
 from pafo_dro.certificate.task_specs import RegressionCertificateSpec, spec_from_config
 from pafo_dro.kernels import load_kernel
 from pafo_dro.models.adapters import (
@@ -44,8 +53,10 @@ CERTIFICATE_COLUMNS = [
     "certified_dualcore_required_size", "certified_dualcore_factor", "certified_dualcore_failure_reason",
     "mro_valid", "mro_K", "mro_eta", "mro_cluster_radius", "mro_base_radius", "mro_total_radius",
     "mro_mean_bound", "mro_ramp_bound", "mro_ramp_method", "mro_confidence", "mro_failure_reason",
+    "mro_mean_status", "mro_ramp_status", "mro_ramp_uncapped",
     "mro_time", "gao_valid", "gao_t1_constant", "gao_log_cover", "gao_t", "gao_radius",
     "gao_residual", "gao_mean_bound", "gao_ramp_bound", "gao_confidence", "gao_failure_reason",
+    "gao_mean_status", "gao_ramp_status", "gao_ramp_uncapped", "gao_subject",
     "test_mean_loss", "test_tail_frequency", "test_ramp_mean", "test_rmse", "pafo_time",
     "test_accuracy", "dualcore_test_accuracy", "mro_test_accuracy", "dualcore_test_rmse", "mro_test_rmse",
     "pafo_beats_dualcore_rmse", "pafo_beats_dualcore_runtime", "pafo_beats_mro_rmse",
@@ -379,6 +390,65 @@ def _run_mro_empirical(cfg: dict[str, Any], data: CertificateData, spec: Regress
     }, distortion
 
 
+def _certified_mro_regression_model(
+    cfg: dict[str, Any],
+    data: CertificateData,
+    spec: RegressionCertificateSpec,
+    radius_mro: float,
+    cluster: Any,
+    parameter_radius: float,
+) -> CertifiedModelResult:
+    delta = float(cfg["model"].get("delta", cfg["model"].get("epsilon", 1.0)))
+    try:
+        if spec.model_key == "eps_regression":
+            beta, bias, objective, _solve_time, solver, status = mro.solve_mro_epsilon_regression_cvxpy(
+                cluster.centers[:, :-1],
+                cluster.centers[:, -1],
+                cluster.weights,
+                float(radius_mro),
+                delta,
+                solver_preference=cfg["solver"].get("preference", "MOSEK"),
+                ridge_gamma=float(cfg["model"].get("l2", 1e-8)),
+                theta_radius=float(parameter_radius),
+            )
+        else:
+            beta, bias, objective, _solve_time, solver, status = mro.solve_mro_huber_regression_cvxpy(
+                cluster.centers[:, :-1],
+                cluster.centers[:, -1],
+                cluster.weights,
+                float(radius_mro),
+                delta,
+                solver_preference=cfg["solver"].get("preference", "MOSEK"),
+                ridge_gamma=float(cfg["model"].get("l2", 1e-8)),
+                theta_radius=float(parameter_radius),
+            )
+        theta_norm = float(np.linalg.norm(np.r_[beta, bias]))
+        feasible = bool(theta_norm <= float(parameter_radius) + 1e-7)
+        return CertifiedModelResult(
+            valid=feasible,
+            method="mro_cvxpy",
+            parameters={"beta": np.asarray(beta, dtype=np.float64), "bias": float(bias)},
+            objective_reported=float(objective),
+            objective_recomputed=float(objective),
+            solver_status=f"{solver}:{status}",
+            max_constraint_violation=max(0.0, theta_norm - float(parameter_radius)),
+            domain_feasible=feasible,
+            failure_reason=None if feasible else "MRO regression solution violates compact certificate domain.",
+        )
+    except Exception as exc:
+        return CertifiedModelResult(
+            valid=False,
+            method="mro_cvxpy",
+            parameters=None,
+            objective_reported=None,
+            objective_recomputed=None,
+            solver_status="exception",
+            max_constraint_violation=None,
+            domain_feasible=False,
+            failure_reason=f"{type(exc).__name__}: {exc}",
+        )
+
+
 def _pafo_certificate_result(n: int, selected_size: int, delta_eff: float, certified: bool, stats: Any) -> CertificateResult:
     if not certified:
         return invalid_certificate(
@@ -414,6 +484,155 @@ def _flatten_result(prefix: str, result: CertificateResult, row: dict[str, Any])
     row[f"{prefix}_failure_reason"] = result.failure_reason or ""
 
 
+def _invalid_theorem_bound(
+    *,
+    method: str,
+    task: str,
+    theorem_quantity: str,
+    subject_model: str,
+    status: str,
+    event: str,
+    reason: str,
+    confidence_failure: float | None = None,
+    assumptions: dict[str, Any] | None = None,
+) -> TheoremBoundResult:
+    return TheoremBoundResult(
+        method=method,
+        task=task,
+        theorem_quantity=theorem_quantity,
+        subject_model=subject_model,
+        status=status,
+        valid=False,
+        value=None,
+        uncapped_value=None,
+        confidence_failure=confidence_failure,
+        event=event,
+        radius=None,
+        residual=None,
+        constants={},
+        assumptions=dict(assumptions or {}),
+        solver={},
+        warnings=[],
+        failure_reason=reason,
+    )
+
+
+def _classification_loss_values(model_key: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> np.ndarray:
+    margins = y * (X @ w)
+    if model_key == "svm":
+        return np.maximum(0.0, 1.0 - margins)
+    if model_key == "logistic":
+        return np.logaddexp(0.0, -margins)
+    raise ValueError(f"Unsupported classification model {model_key!r}.")
+
+
+def _classification_support_with_label_cost(data: CertificateData, kappa_label: float):
+    return replace(
+        data.support,
+        metric_name="l2_plus_discrete_label_mismatch",
+        diameter=float(data.support.diameter + float(kappa_label)),
+        label_mismatch_cost=float(kappa_label),
+        label_values=(-1.0, 1.0),
+    )
+
+
+def _certified_classification_full_model(
+    model: Any,
+    model_key: str,
+    data: CertificateData,
+    cfg: dict[str, Any],
+    rho: float,
+    parameter_radius: float,
+    lambda_cap: Any,
+) -> CertifiedModelResult:
+    try:
+        row = model.run_method("full_cvxpy", data.bundle, float(rho), cfg)
+        w, lam = _extract_classifier_row(row, model_key)
+        lambda_cap_value = None if lambda_cap in ("", None) else float(lambda_cap)
+        domain = parameter_domain_manifest(
+            parameter_dimension=data.bundle.d,
+            parameter_radius=parameter_radius,
+            lambda_cap=lambda_cap_value,
+            theta=w,
+        )
+        domain_feasible = bool(domain.theta_norm is not None and domain.theta_norm <= float(parameter_radius) + 1e-7)
+        if lambda_cap_value is not None:
+            domain_feasible = bool(domain_feasible and float(lam) <= lambda_cap_value + 1e-7)
+        return CertifiedModelResult(
+            valid=domain_feasible,
+            method="full_cvxpy",
+            parameters={"w": w, "lambda": float(lam)},
+            objective_reported=float(row.get("objective", np.nan)),
+            objective_recomputed=float(row.get("objective", np.nan)),
+            solver_status=str(row.get("cvxpy_status", row.get("solver_status", "unknown"))),
+            max_constraint_violation=max(0.0, float(domain.theta_norm or 0.0) - float(parameter_radius)),
+            domain_feasible=domain_feasible,
+            failure_reason=None if domain_feasible else "Full-CVXPy classification solution violates compact certificate domain.",
+        )
+    except Exception as exc:
+        return CertifiedModelResult(
+            valid=False,
+            method="full_cvxpy",
+            parameters=None,
+            objective_reported=None,
+            objective_recomputed=None,
+            solver_status="exception",
+            max_constraint_violation=None,
+            domain_feasible=False,
+            failure_reason=f"{type(exc).__name__}: {exc}",
+        )
+
+
+def _certified_regression_full_model(
+    module: Any,
+    spec: RegressionCertificateSpec,
+    data: CertificateData,
+    cfg: dict[str, Any],
+    rho: float,
+    parameter_radius: float,
+) -> CertifiedModelResult:
+    delta = float(cfg["model"].get("delta", cfg["model"].get("epsilon", 1.0)))
+    try:
+        beta, bias, obj, stats = module.full_robust_regression_cvxpy(
+            data.bundle.X_train,
+            data.bundle.y_train,
+            float(rho),
+            delta,
+            l2=float(cfg["model"].get("l2", 1e-8)),
+            solver_preference=cfg["solver"].get("preference", "MOSEK"),
+            theta_radius=float(parameter_radius),
+        )
+        theta = np.r_[beta, bias]
+        theta_norm = float(np.linalg.norm(theta))
+        feasible = bool(theta_norm <= float(parameter_radius) + 1e-7)
+        recomputed = float(module.robust_linreg_objective(
+            data.bundle.X_train, data.bundle.y_train, beta, bias, float(rho), delta, l2=float(cfg["model"].get("l2", 1e-8))
+        ))
+        return CertifiedModelResult(
+            valid=feasible,
+            method="full_cvxpy",
+            parameters={"beta": np.asarray(beta, dtype=np.float64), "bias": float(bias)},
+            objective_reported=float(obj),
+            objective_recomputed=recomputed,
+            solver_status=str(getattr(stats, "cvxpy_status", "unknown")),
+            max_constraint_violation=max(0.0, theta_norm - float(parameter_radius)),
+            domain_feasible=feasible,
+            failure_reason=None if feasible else "Full-CVXPy regression solution violates compact certificate domain.",
+        )
+    except Exception as exc:
+        return CertifiedModelResult(
+            valid=False,
+            method="full_cvxpy",
+            parameters=None,
+            objective_reported=None,
+            objective_recomputed=None,
+            solver_status="exception",
+            max_constraint_violation=None,
+            domain_feasible=False,
+            failure_reason=f"{type(exc).__name__}: {exc}",
+        )
+
+
 def _classification_score(module: Any, model_key: str, X: np.ndarray, y: np.ndarray, w: np.ndarray, lam: float, kappa: float, hp: dict[str, Any]) -> np.ndarray:
     if model_key == "svm":
         return module.dro_slack_all_with_robust(X, y, w, lam, kappa)
@@ -443,7 +662,7 @@ def _classification_deviations(model_key: str) -> list[str]:
     return [
         "clean-certificate empirical DUALCORE/MRO CVX solves enforce configured compact caps; PAFO is audited against the same domain and fails closed if outside it",
         f"MRO population certificate is fail-closed for {model_key}: {cap.mro_theorem}",
-        f"Gao classification certificate is fail-closed for {model_key}: {cap.gao_theorem}",
+        f"Gao classification certificate uses finite label-mismatch metric specialization: {cap.gao_theorem}",
         "DUALCORE theorem construction is fail-closed unless proof constants/H_lower are instantiated",
     ]
 
@@ -559,12 +778,72 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             theorem_reference="Wang et al. MRO Theorem 3.3",
             failure_reason="Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.",
         )
-        gao_cert = invalid_certificate(
-            name="gao_classification_bound",
-            event="E_P[loss(theta,Z)] and PAFO ramp event",
-            theorem_reference="Gao Corollary 2 classification specialization",
-            failure_reason="Gao classification specialization is unsupported for the current finite-label-cost robust classification objective.",
+        full_model = _certified_classification_full_model(
+            model, model_key, data, run_cfg, rho, parameter_radius, lambda_cap
         )
+        if not full_model.valid or full_model.parameters is None:
+            gao_mean = _invalid_theorem_bound(
+                method="Gao",
+                task=model_key,
+                theorem_quantity="original_expected_classification_loss",
+                subject_model="full_cvxpy_model",
+                status="solver_invalid",
+                event="E_P[loss(theta,Z)]",
+                reason=full_model.failure_reason or "Full-CVXPy classification model is invalid.",
+                confidence_failure=delta_eff,
+            )
+            gao_ramp = _invalid_theorem_bound(
+                method="Gao",
+                task=model_key,
+                theorem_quantity="pafo_aligned_ramp_tail_probability",
+                subject_model="full_cvxpy_model",
+                status="solver_invalid",
+                event="P(pafo_score(theta,Z) > tau_certificate)",
+                reason=full_model.failure_reason or "Full-CVXPy classification model is invalid.",
+                confidence_failure=delta_eff,
+            )
+        else:
+            w_full = np.asarray(full_model.parameters["w"], dtype=np.float64)
+            lam_full = float(full_model.parameters["lambda"])
+            class_support = _classification_support_with_label_cost(data, kappa)
+            loss_values = _classification_loss_values(model_key, data.bundle.X_train, data.bundle.y_train, w_full)
+            score_values = _classification_score(
+                module, model_key, data.bundle.X_train, data.bundle.y_train, w_full, lam_full, kappa, hp
+            )
+            loss_lip = classification_loss_lipschitz_bound(parameter_radius, data.support.feature_radius, kappa)
+            gao_mean = gao_theorem_bound(
+                method="Gao",
+                task=model_key,
+                theorem_quantity="original_expected_classification_loss",
+                subject_model="full_cvxpy_model",
+                empirical_mean=float(np.mean(loss_values)),
+                n=data.bundle.n_train,
+                delta_eff=delta_eff,
+                support=class_support,
+                parameter_dimension=data.bundle.d,
+                parameter_radius=parameter_radius,
+                lipschitz_z=loss_lip,
+                chi_param_bar=data.support.feature_radius,
+                event="E_P[loss(theta,Z)]",
+                probability=False,
+            )
+            score_chi = classification_score_parameter_envelope(data.support.feature_radius, kappa)
+            gao_ramp = gao_theorem_bound(
+                method="Gao",
+                task=model_key,
+                theorem_quantity="pafo_aligned_ramp_tail_probability",
+                subject_model="full_cvxpy_model",
+                empirical_mean=float(np.mean(ramp_values(score_values, tau_certificate, gamma))),
+                n=data.bundle.n_train,
+                delta_eff=delta_eff,
+                support=class_support,
+                parameter_dimension=data.bundle.d + 1,
+                parameter_radius=float(np.sqrt(parameter_radius ** 2 + float(lambda_cap_value or max(lam_full, 1.0)) ** 2)),
+                lipschitz_z=loss_lip * ramp_lipschitz(gamma),
+                chi_param_bar=score_chi * ramp_lipschitz(gamma),
+                event="P(pafo_score(theta,Z) > tau_certificate)",
+                probability=True,
+            )
         dual_acc = dual_row_raw.get("test_acc", "")
         mro_acc = mro_row_raw.get("test_acc", "")
         dual_time = dual_row_raw.get("time_total", "")
@@ -581,7 +860,7 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             "n_pilot": int(data.pilot_indices.size),
             "n_cert": int(data.bundle.n_train),
             "n_test": int(data.bundle.n_test),
-            "support_diameter": float(data.support.diameter),
+            "support_diameter": float(_classification_support_with_label_cost(data, kappa).diameter),
             "parameter_radius": parameter_radius,
             "lambda_cap": lambda_cap,
             "parameter_dimension": domain.parameter_dimension,
@@ -621,17 +900,24 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             "mro_ramp_method": "unsupported_classification_centroids",
             "mro_confidence": "",
             "mro_failure_reason": mro_cert.failure_reason,
+            "mro_mean_status": "outside_theorem_scope",
+            "mro_ramp_status": "outside_theorem_scope",
+            "mro_ramp_uncapped": "",
             "mro_time": mro_time,
-            "gao_valid": False,
-            "gao_t1_constant": "",
-            "gao_log_cover": "",
-            "gao_t": "",
-            "gao_radius": "",
-            "gao_residual": "",
-            "gao_mean_bound": "",
-            "gao_ramp_bound": "",
-            "gao_confidence": "",
-            "gao_failure_reason": gao_cert.failure_reason,
+            "gao_valid": bool(gao_mean.valid and gao_ramp.valid),
+            "gao_t1_constant": gao_mean.constants.get("tau_t1", ""),
+            "gao_log_cover": gao_mean.constants.get("log_covering_number", ""),
+            "gao_t": gao_mean.constants.get("confidence_t", ""),
+            "gao_radius": gao_mean.radius if gao_mean.radius is not None else "",
+            "gao_residual": gao_mean.residual if gao_mean.residual is not None else "",
+            "gao_mean_bound": gao_mean.value if gao_mean.value is not None else "",
+            "gao_ramp_bound": gao_ramp.value if gao_ramp.value is not None else "",
+            "gao_confidence": "" if gao_mean.confidence_failure is None else 1.0 - float(gao_mean.confidence_failure),
+            "gao_failure_reason": gao_mean.failure_reason or gao_ramp.failure_reason or "",
+            "gao_mean_status": gao_mean.status,
+            "gao_ramp_status": gao_ramp.status,
+            "gao_ramp_uncapped": gao_ramp.uncapped_value if gao_ramp.uncapped_value is not None else "",
+            "gao_subject": "full_cvxpy_model",
             "test_mean_loss": "",
             "test_tail_frequency": test_tail,
             "test_ramp_mean": test_ramp,
@@ -649,19 +935,38 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             "pafo_beats_dualcore_accuracy": bool(test_acc != "" and dual_acc != "" and float(test_acc) >= float(dual_acc)),
             "pafo_beats_mro_accuracy": bool(test_acc != "" and mro_acc != "" and float(test_acc) >= float(mro_acc)),
             "certificate_compute_time": time.perf_counter() - start,
-            "warnings": warnings,
+            "warnings": "; ".join(filter(None, [warnings, *gao_mean.warnings, *gao_ramp.warnings])),
             "deviations": "; ".join(deviations),
         }
+        class_support = _classification_support_with_label_cost(data, kappa)
+        task_definition = build_certificate_task_definition(
+            data=data,
+            model_key=model_key,
+            loss_name="hinge" if model_key == "svm" else "softplus_logistic",
+            loss_parameters={"kappa_label": float(kappa)},
+            score_name="pafo_robust_classification_score",
+            ground_metric="l2_plus_discrete_label_mismatch",
+            label_transport_cost=float(kappa),
+            parameter_domain=domain,
+            support_manifest=class_support,
+            confidence_failure=delta_eff,
+            tau_cert=tau_certificate,
+            gamma_ramp=gamma,
+        )
         rows.append(row)
         json_records.append({
             "row": row,
-            "support": data.support.to_json_dict(),
+            "task_definition": task_definition.to_json_dict(),
+            "task_definition_hash": task_definition.content_hash(),
+            "support": class_support.to_json_dict(),
             "parameter_domain": domain.to_json_dict(),
             "provenance": asdict(data.provenance),
             "pafo_certificate": pafo_cert.to_dict(),
             "dualcore_certificate": dual_cert.to_dict(),
             "mro_certificate": mro_cert.to_dict(),
-            "gao_certificate": gao_cert.to_dict(),
+            "full_cvxpy_model": full_model.to_dict(),
+            "gao_mean_certificate": gao_mean.to_dict(),
+            "gao_ramp_certificate": gao_ramp.to_dict(),
         })
     csv_path = output_dir / "certificate_results.csv"
     with csv_path.open("w", newline="") as f:
@@ -711,7 +1016,8 @@ def run_certificate_experiment(cfg: dict[str, Any], rho_override: list[float] | 
     json_records: list[dict[str, Any]] = []
     deviations = [
         "clean-certificate empirical DUALCORE/MRO CVX solves enforce configured compact caps; PAFO is audited against the same domain and fails closed if outside it",
-        "MRO population certificate is fail-closed because no theorem-valid base Wasserstein radius backend is supplied",
+        "MRO population certificate uses deterministic support-diameter base Wasserstein containment radius",
+        "Gao certificate subject is Full-CVXPy at the displayed theorem radius, not PAFO",
         "DUALCORE theorem construction is fail-closed unless proof constants/H_lower are instantiated",
     ]
     for rho in rho_values_from_config(clean_cfg, rho_override):
@@ -759,53 +1065,107 @@ def run_certificate_experiment(cfg: dict[str, Any], rho_override: list[float] | 
             lambda_cap=lambda_cap_value,
             theta=np.r_[beta, bias],
         )
-        if theta_norm > parameter_radius + 1e-8:
-            gao_mean = invalid_certificate(
-                name="gao_mean_loss",
+        full_model = _certified_regression_full_model(
+            load_kernel(spec.model_key), spec, data, run_cfg, rho, parameter_radius
+        )
+        if not full_model.valid or full_model.parameters is None:
+            gao_mean = _invalid_theorem_bound(
+                method="Gao",
+                task=spec.model_key,
+                theorem_quantity="original_expected_regression_loss",
+                subject_model="full_cvxpy_model",
+                status="solver_invalid",
                 event="E_P[loss(theta,Z)]",
-                theorem_reference="Gao Corollary 2",
-                failure_reason="PAFO theta lies outside the configured a-priori parameter domain",
-                assumptions={"theta_inside_domain": False},
-                constants={"theta_norm": theta_norm, "parameter_radius": parameter_radius},
+                reason=full_model.failure_reason or "Full-CVXPy regression model is invalid.",
+                confidence_failure=delta_eff,
             )
-            gao_ramp = invalid_certificate(
-                name="gao_ramp_tail",
+            gao_ramp = _invalid_theorem_bound(
+                method="Gao",
+                task=spec.model_key,
+                theorem_quantity="pafo_aligned_ramp_tail_probability",
+                subject_model="full_cvxpy_model",
+                status="solver_invalid",
                 event="P(pafo_score(theta,Z) > tau_certificate)",
-                theorem_reference="Gao Corollary 2",
-                failure_reason="PAFO theta lies outside the configured a-priori parameter domain",
-                assumptions={"theta_inside_domain": False},
-                constants={"theta_norm": theta_norm, "parameter_radius": parameter_radius},
+                reason=full_model.failure_reason or "Full-CVXPy regression model is invalid.",
+                confidence_failure=delta_eff,
             )
         else:
-            cert_losses = spec.nominal_loss(beta, bias, data.bundle.X_train, data.bundle.y_train)
-            cert_scores = spec.pafo_score(beta, bias, data.bundle.X_train, data.bundle.y_train)
-            gao_mean = gao_bound(
-                name="gao_mean_loss",
+            beta_full = np.asarray(full_model.parameters["beta"], dtype=np.float64)
+            bias_full = float(full_model.parameters["bias"])
+            cert_losses = spec.nominal_loss(beta_full, bias_full, data.bundle.X_train, data.bundle.y_train)
+            cert_scores = spec.pafo_score(beta_full, bias_full, data.bundle.X_train, data.bundle.y_train)
+            gao_mean = gao_theorem_bound(
+                method="Gao",
+                task=spec.model_key,
+                theorem_quantity="original_expected_regression_loss",
+                subject_model="full_cvxpy_model",
                 empirical_mean=float(np.mean(cert_losses)),
                 n=data.bundle.n_train,
                 delta_eff=delta_eff,
                 support=data.support,
                 parameter_dimension=data.bundle.d + 1,
                 parameter_radius=parameter_radius,
-                lipschitz_z=spec.loss_lipschitz_bound(beta, data.support),
-                envelope_bound=spec.envelope_bound(data.support),
+                lipschitz_z=spec.loss_lipschitz_bound(beta_full, data.support),
+                chi_param_bar=spec.envelope_bound(data.support),
                 event="E_P[loss(theta,Z)]",
+                probability=False,
             )
-            gao_ramp = gao_bound(
-                name="gao_ramp_tail",
+            gao_ramp = gao_theorem_bound(
+                method="Gao",
+                task=spec.model_key,
+                theorem_quantity="pafo_aligned_ramp_tail_probability",
+                subject_model="full_cvxpy_model",
                 empirical_mean=float(np.mean(ramp_values(cert_scores, tau_certificate, gamma))),
                 n=data.bundle.n_train,
                 delta_eff=delta_eff,
                 support=data.support,
                 parameter_dimension=data.bundle.d + 1,
                 parameter_radius=parameter_radius,
-                lipschitz_z=spec.score_lipschitz_bound(beta, data.support) * ramp_lipschitz(gamma),
-                envelope_bound=spec.score_envelope_bound(data.support) * ramp_lipschitz(gamma),
+                lipschitz_z=spec.score_lipschitz_bound(beta_full, data.support) * ramp_lipschitz(gamma),
+                chi_param_bar=spec.score_envelope_bound(data.support) * ramp_lipschitz(gamma),
                 event="P(pafo_score(theta,Z) > tau_certificate)",
-                cap_probability=True,
+                probability=True,
             )
         dual_emp = _run_dualcore_empirical(run_cfg, data, spec, rho)
         mro_emp, mro_distortion = _run_mro_empirical(run_cfg, data, spec, rho, mro_cluster, mro_distortion)
+        mro_base_radius = deterministic_support_base_radius(data.support, delta_eff)
+        radius_mro = float(mro_base_radius.radius + mro_distortion.cluster_radius)
+        mro_model = _certified_mro_regression_model(run_cfg, data, spec, radius_mro, mro_cluster, parameter_radius)
+        if not mro_model.valid or mro_model.parameters is None:
+            mro_mean = _invalid_theorem_bound(
+                method="MRO",
+                task=spec.model_key,
+                theorem_quantity="robust_expected_task_loss",
+                subject_model="mro_theorem_radius_model",
+                status="solver_invalid",
+                event="E_P[loss(theta,Z)]",
+                reason=mro_model.failure_reason or "MRO theorem-radius model is invalid.",
+                confidence_failure=delta_eff,
+            )
+            mro_ramp = _invalid_theorem_bound(
+                method="MRO",
+                task=spec.model_key,
+                theorem_quantity="pafo_aligned_ramp_tail_probability",
+                subject_model="mro_theorem_radius_model",
+                status="solver_invalid",
+                event="P(pafo_score(theta,Z) > tau_certificate)",
+                reason=mro_model.failure_reason or "MRO theorem-radius model is invalid.",
+                confidence_failure=delta_eff,
+            )
+        else:
+            mro_mean, mro_ramp = mro_regression_bounds(
+                task=spec.model_key,
+                Xbar=mro_cluster.centers[:, :-1],
+                ybar=mro_cluster.centers[:, -1],
+                weights=mro_cluster.weights,
+                beta=np.asarray(mro_model.parameters["beta"], dtype=np.float64),
+                bias=float(mro_model.parameters["bias"]),
+                loss_parameter=float(run_cfg["model"].get("delta", run_cfg["model"].get("epsilon", 1.0))),
+                tau_cert=tau_certificate,
+                gamma_ramp=gamma,
+                base_radius=mro_base_radius,
+                clustering=mro_distortion,
+            )
         dual_theta_norm = dual_emp.get("theta_norm", "")
         mro_theta_norm = mro_emp.get("theta_norm", "")
         pafo_cert = _pafo_certificate_result(
@@ -820,7 +1180,6 @@ def run_certificate_experiment(cfg: dict[str, Any], rho_override: list[float] | 
             event="uniform objective approximation over compact domain",
             reason="DUALCORE proof-constant instantiation and certified positive H_lower are not yet available for this task/run",
         )
-        mro_cert = missing_base_radius_result("E_P[loss(theta,Z)] and PAFO ramp event", mro_distortion)
         row = {
             "track": "clean_certificate",
             "task": data.bundle.task,
@@ -860,28 +1219,35 @@ def run_certificate_experiment(cfg: dict[str, Any], rho_override: list[float] | 
             "certified_dualcore_required_size": "",
             "certified_dualcore_factor": "",
             "certified_dualcore_failure_reason": dual_cert.failure_reason,
-            "mro_valid": mro_cert.valid,
+            "mro_valid": bool(mro_mean.valid and mro_ramp.valid),
             "mro_K": int(mro_emp["K"]),
             "mro_eta": float(mro_emp["eta"]),
             "mro_cluster_radius": float(mro_emp["cluster_radius"]),
-            "mro_base_radius": "",
-            "mro_total_radius": "",
-            "mro_mean_bound": "",
-            "mro_ramp_bound": "",
-            "mro_ramp_method": "unavailable_no_base_radius",
-            "mro_confidence": "",
-            "mro_failure_reason": mro_cert.failure_reason,
+            "mro_base_radius": float(mro_base_radius.radius),
+            "mro_total_radius": float(radius_mro),
+            "mro_mean_bound": mro_mean.value if mro_mean.value is not None else "",
+            "mro_ramp_bound": mro_ramp.value if mro_ramp.value is not None else "",
+            "mro_ramp_method": "kr_lipschitz_upper_deterministic_base_radius",
+            "mro_confidence": "" if mro_mean.confidence_failure is None else 1.0 - float(mro_mean.confidence_failure),
+            "mro_failure_reason": mro_mean.failure_reason or mro_ramp.failure_reason or "",
+            "mro_mean_status": mro_mean.status,
+            "mro_ramp_status": mro_ramp.status,
+            "mro_ramp_uncapped": mro_ramp.uncapped_value if mro_ramp.uncapped_value is not None else "",
             "mro_time": float(mro_emp["time"]),
             "gao_valid": bool(gao_mean.valid and gao_ramp.valid),
-            "gao_t1_constant": gao_mean.constants.get("tau_T1", ""),
-            "gao_log_cover": gao_mean.constants.get("log_cover", ""),
-            "gao_t": gao_mean.constants.get("t", ""),
-            "gao_radius": gao_mean.constants.get("rho_n", ""),
-            "gao_residual": gao_mean.constants.get("residual", ""),
+            "gao_t1_constant": gao_mean.constants.get("tau_t1", ""),
+            "gao_log_cover": gao_mean.constants.get("log_covering_number", ""),
+            "gao_t": gao_mean.constants.get("confidence_t", ""),
+            "gao_radius": gao_mean.radius if gao_mean.radius is not None else "",
+            "gao_residual": gao_mean.residual if gao_mean.residual is not None else "",
             "gao_mean_bound": gao_mean.value if gao_mean.value is not None else "",
             "gao_ramp_bound": gao_ramp.value if gao_ramp.value is not None else "",
-            "gao_confidence": gao_mean.confidence if gao_mean.confidence is not None else "",
+            "gao_confidence": "" if gao_mean.confidence_failure is None else 1.0 - float(gao_mean.confidence_failure),
             "gao_failure_reason": gao_mean.failure_reason or gao_ramp.failure_reason or "",
+            "gao_mean_status": gao_mean.status,
+            "gao_ramp_status": gao_ramp.status,
+            "gao_ramp_uncapped": gao_ramp.uncapped_value if gao_ramp.uncapped_value is not None else "",
+            "gao_subject": "full_cvxpy_model",
             "test_mean_loss": pafo_eval["test_mean_loss"],
             "test_tail_frequency": pafo_eval["test_tail_frequency"],
             "test_ramp_mean": pafo_eval["test_ramp_mean"],
@@ -894,18 +1260,41 @@ def run_certificate_experiment(cfg: dict[str, Any], rho_override: list[float] | 
             "pafo_beats_mro_rmse": bool(pafo_eval["test_rmse"] <= float(mro_emp["rmse"])),
             "pafo_beats_mro_runtime": bool(pafo_time < float(mro_emp["time"])),
             "certificate_compute_time": time.perf_counter() - start,
-            "warnings": "; ".join([*gao_mean.warnings, *gao_ramp.warnings]),
+            "warnings": "; ".join([*mro_mean.warnings, *mro_ramp.warnings, *gao_mean.warnings, *gao_ramp.warnings]),
             "deviations": "; ".join(deviations),
         }
+        task_definition = build_certificate_task_definition(
+            data=data,
+            model_key=spec.model_key,
+            loss_name="epsilon_insensitive" if spec.model_key == "eps_regression" else "huber",
+            loss_parameters={
+                "epsilon" if spec.model_key == "eps_regression" else "delta": float(
+                    run_cfg["model"].get("delta", run_cfg["model"].get("epsilon", 1.0))
+                )
+            },
+            score_name="pafo_regression_loss_score",
+            ground_metric="joint_l2",
+            label_transport_cost=None,
+            parameter_domain=domain,
+            support_manifest=data.support,
+            confidence_failure=delta_eff,
+            tau_cert=tau_certificate,
+            gamma_ramp=gamma,
+        )
         rows.append(row)
         json_records.append({
             "row": row,
+            "task_definition": task_definition.to_json_dict(),
+            "task_definition_hash": task_definition.content_hash(),
             "support": data.support.to_json_dict(),
             "parameter_domain": domain.to_json_dict(),
             "provenance": asdict(data.provenance),
             "pafo_certificate": pafo_cert.to_dict(),
             "dualcore_certificate": dual_cert.to_dict(),
-            "mro_certificate": mro_cert.to_dict(),
+            "full_cvxpy_model": full_model.to_dict(),
+            "mro_model": mro_model.to_dict(),
+            "mro_mean_certificate": mro_mean.to_dict(),
+            "mro_ramp_certificate": mro_ramp.to_dict(),
             "gao_mean_certificate": gao_mean.to_dict(),
             "gao_ramp_certificate": gao_ramp.to_dict(),
         })

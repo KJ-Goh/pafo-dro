@@ -7,8 +7,19 @@ import numpy as np
 from pafo_dro.certificate.confidence import ConfidencePlan
 from pafo_dro.certificate.capabilities import capability_for_model
 from pafo_dro.certificate.data_protocol import SupportManifest
-from pafo_dro.certificate.gao_theorem import bounded_support_t1_constant, gao_t_from_delta, log_covering_number
-from pafo_dro.certificate.mro_theorem import exact_cluster_distortion, missing_base_radius_result
+from pafo_dro.certificate.gao_theorem import (
+    bounded_support_t1_constant,
+    classification_loss_lipschitz_bound,
+    classification_score_parameter_envelope,
+    gao_t_from_delta,
+    log_covering_number,
+)
+from pafo_dro.certificate.mro_theorem import (
+    deterministic_support_base_radius,
+    exact_cluster_distortion,
+    missing_base_radius_result,
+    mro_total_radius,
+)
 from pafo_dro.certificate.parameter_domain import parameter_domain_manifest
 from pafo_dro.certificate.pafo_bound import p2l_epsilon_bar
 from pafo_dro.certificate.ramp import ramp_lipschitz, ramp_values
@@ -53,24 +64,52 @@ class CertificateUtilityTests(unittest.TestCase):
             gao_t_from_delta(100, 0.01)
         self.assertGreater(log_covering_number(3, 2.0, 100), 0.0)
 
-    def test_mro_distortion_and_missing_base_radius_fail_closed(self) -> None:
+    def test_mro_distortion_and_deterministic_base_radius(self) -> None:
         Z = np.array([[0.0], [2.0], [4.0]])
         centers = np.array([[2.0]])
         labels = np.array([0, 0, 0])
         distortion = exact_cluster_distortion(Z, centers, labels, p=1.0)
         self.assertAlmostEqual(distortion.eta_p, 4.0 / 3.0)
+        support = SupportManifest(
+            dimension=1,
+            lower=np.array([0.0]),
+            upper=np.array([4.0]),
+            norm="l2",
+            diameter=4.0,
+            feature_radius=4.0,
+            joint_radius=4.0,
+            transform_description="interval",
+        )
+        base = deterministic_support_base_radius(support, 0.05)
+        self.assertTrue(base.valid)
+        self.assertAlmostEqual(base.radius, 4.0)
+        self.assertEqual(base.backend, "bounded_support_deterministic_containment")
+        self.assertAlmostEqual(mro_total_radius(base, distortion), 4.0 + 4.0 / 3.0)
+
+    def test_missing_base_radius_fail_closed(self) -> None:
+        Z = np.array([[0.0], [2.0], [4.0]])
+        centers = np.array([[2.0]])
+        labels = np.array([0, 0, 0])
+        distortion = exact_cluster_distortion(Z, centers, labels, p=1.0)
         result = missing_base_radius_result("event", distortion)
         self.assertFalse(result.valid)
         self.assertIsNone(result.value)
         self.assertIn("no certified backend", result.failure_reason)
 
-    def test_classification_capabilities_reject_original_mro_and_gao(self) -> None:
+    def test_classification_capabilities_reject_original_mro_but_support_gao(self) -> None:
         svm = capability_for_model("svm")
         self.assertIn("unsupported", svm.mro_theorem)
-        self.assertIn("unsupported", svm.gao_theorem)
+        self.assertIn("supported", svm.gao_theorem)
         logistic = capability_for_model("logistic")
         self.assertIn("unsupported", logistic.mro_theorem)
-        self.assertIn("unsupported", logistic.gao_theorem)
+        self.assertIn("supported", logistic.gao_theorem)
+
+    def test_classification_gao_metric_constants(self) -> None:
+        self.assertAlmostEqual(classification_loss_lipschitz_bound(2.0, 3.0, 4.0), 3.0)
+        self.assertAlmostEqual(classification_loss_lipschitz_bound(2.0, 3.0, 12.0), 2.0)
+        self.assertAlmostEqual(classification_score_parameter_envelope(3.0, 4.0), 5.0)
+        with self.assertRaises(ValueError):
+            classification_loss_lipschitz_bound(1.0, 1.0, 0.0)
 
     def test_parameter_domain_manifest_boundary_audit(self) -> None:
         inside = parameter_domain_manifest(

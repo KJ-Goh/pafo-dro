@@ -383,6 +383,7 @@ def solve_full_cvxpy(
     theta0=None,
     solver_preference: str = "MOSEK",
     verbose: bool = False,
+    theta_radius: float | None = None,
 ):
     n, d = X.shape
     epsilon = float(delta)
@@ -394,7 +395,10 @@ def solve_full_cvxpy(
     dro_reg = rho * cp.norm(cp.hstack([beta, np.array([1.0])]), 2)
     ridge = 0.5 * l2 * cp.sum_squares(beta)
 
-    prob = cp.Problem(cp.Minimize(eps_loss_term + dro_reg + ridge))
+    constraints = []
+    if theta_radius is not None:
+        constraints.append(cp.norm(cp.hstack([beta, bias]), 2) <= float(theta_radius))
+    prob = cp.Problem(cp.Minimize(eps_loss_term + dro_reg + ridge), constraints)
 
     if theta0 is not None:
         beta0, bias0 = unpack(theta0)
@@ -910,12 +914,20 @@ def final_polish_validation_metric(
 
 
 def full_robust_regression_cvxpy(
-    X, y, rho, delta, l2=1e-8, solver_preference: str = "MOSEK", verbose: bool = False
+    X,
+    y,
+    rho,
+    delta,
+    l2=1e-8,
+    solver_preference: str = "MOSEK",
+    verbose: bool = False,
+    theta_radius: float | None = None,
 ):
     stats = TimerStats()
     t0 = time.perf_counter()
     beta, bias, obj, solve_time, used_solver, status = solve_full_cvxpy(
-        X, y, rho, delta, l2=l2, solver_preference=solver_preference, verbose=verbose
+        X, y, rho, delta, l2=l2, solver_preference=solver_preference, verbose=verbose,
+        theta_radius=theta_radius,
     )
     stats.solve_time = solve_time
     stats.solve_calls = 1

@@ -1,0 +1,144 @@
+experiment:
+  name: logistic_letter_ij_preferent_pafo
+  seed: 0
+  output_dir: results/logistic_letter_ij_preferent_pafo
+  results_file: results.csv
+dataset:
+  name: letter_ij
+  local_path: data/letter+recognition/letter-recognition.data
+  positive_letter: I
+  negative_letter: J
+  official_train_rows: 16000
+  attack:
+    mode: gaussian_boundary_label_flip
+    gaussian_noise_std: 0.5
+    random_label_flip_fraction: 0.1
+    boundary_label_flip_fraction: 0.1
+    seed: 123
+model:
+  name: logistic
+  kappa: 0.5
+  rho_grid:
+    type: logspace
+    start: -4
+    stop: -1
+    num: 7
+solver:
+  preference: MOSEK
+  strict: false
+methods:
+- full_cvxpy
+- dualcore_cvxpy
+- p2l_cvxpy
+- MRO-CVX-same-rho
+- pafo
+hyperparameters:
+  coreset_ratio: 0.15
+  mro:
+    selected_main_ratio: 0.15
+    k_ratios:
+    - 0.01
+    - 0.025
+    - 0.05
+    - 0.1
+    - 0.15
+    - 0.25
+    - 0.5
+    include_k_full_sanity: true
+    use_adjusted_rho: false
+    kmeans_n_init: 10
+    deterministic_kmeans: true
+    exact_if_full: true
+    include_clustering_time_in_total: true
+  tau: 0.7
+  max_active_ratio: 1.0
+  p2l_add_batch: 512
+  logit_score_mode: slack
+  pafo_variant: selected_prefix_preferent
+  pafo_batching: oracle_residual_budget_safe_prefix
+  correction_optimizer: proximal_bundle
+  proximal_bundle:
+    proximal_eta: 0.25
+    serious_beta: 0.2
+    bundle_memory_policy: centre_plus_recent
+    max_bundle_cuts: 32
+    max_bundle_iterations: 60
+    master_step_scale: 1.0
+    master_max_iterations: 1500
+    master_gap_abs_tol: 1.0e-03
+    master_gap_rel_tol: 1.0e-03
+    master_dual_kkt_tol: 5.0e-03
+    feasibility_tolerance: 1.0e-08
+    lower_model_tolerance: 1.0e-07
+    gap_negative_tolerance: 1.0e-07
+    predicted_reduction_tolerance: 1.0e-06
+    stall_point_tolerance: 1.0e-09
+    max_stalled_bundle_iterations: 3
+    transport_bundle: true
+  residual_budget:
+    target_residual_fraction: 0.1
+    max_batch_absolute: null
+    numerical_eps: 1.0e-12
+    invariant_tolerance: 1.0e-09
+  J_max: 10000
+  residual_check_every: 5
+  stop_rule: max
+  K_inner: 120
+  eta0: 0.7
+  inner_batch_size: 384
+  pafo_alpha: 0.05
+  pafo_tau_floor: 1.0e-12
+  bootstrap_outer_iters: 1
+  bootstrap_batch: 240
+  bootstrap_strategy: top_prefix
+  final_polish_steps: 0
+  final_polish_batch: 1024
+  final_polish_eta0: 0.03
+  warm_start_mode: zero
+  ray_polish: false
+  tau_policy:
+    type: logistic_margin
+    minimum_margin: 0.05
+  oracle_safe_prefix:
+    initial_selected_size: 240
+    initial_selection_strategy: fixed_prefix
+    residual_policy: correction_target_plus_growth
+    correction_residual_fraction: 0.011
+    target_growth_batch: 128
+    residual_schedule: constant
+    invariant_tolerance: 1.0e-09
+certificate_track:
+  output_dir: results/certified_benchmark_bounds/logistic_letter_ij
+  pilot_fraction: 0.1
+  clip_quantile: 0.0
+  delta: 0.05
+  confidence_mode: marginal
+  num_claims: 1
+  parameter_radius: 10.0
+  lambda_cap: 10.0
+  ramp_width: 0.1
+  hyperparameters:
+    stop_quantile: 1.0
+    final_polish_steps: 0
+    polish_steps: 0
+    ray_polish: false
+    bootstrap_batch: 280
+    proximal_bundle:
+      proximal_eta: 1.0
+      max_bundle_iterations: 220
+      master_max_iterations: 3000
+    oracle_safe_prefix:
+      initial_selected_size: 280
+      target_growth_batch: 64
+      correction_residual_fraction: 0.012
+  rho_hyperparameters:
+    "0.1":
+      bootstrap_batch: 320
+      proximal_bundle:
+        proximal_eta: 1.0
+        max_bundle_iterations: 160
+        master_max_iterations: 2500
+      oracle_safe_prefix:
+        initial_selected_size: 320
+        target_growth_batch: 128
+        correction_residual_fraction: 0.02
