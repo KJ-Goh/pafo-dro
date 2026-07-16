@@ -1,0 +1,7 @@
+experiments:
+- configs/certificate_balanced/logistic_letter_ij.yaml
+- configs/certificate_balanced/svm_mnist.yaml
+- configs/certificate_balanced/huber_appliances_energy.yaml
+excluded:
+  configs/certificate/eps_superconductivity.yaml: No balanced theorem-valid/empirical
+    tradeoff found yet; kept out intentionally.

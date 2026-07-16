@@ -1,0 +1,154 @@
+experiment:
+  name: huber_appliances_energy_preferent_pafo
+  seed: 0
+  output_dir: results/huber_appliances_energy_preferent_pafo
+  results_file: results.csv
+dataset:
+  name: appliances_energy
+  local_path: data/energydata_complete.csv
+  test_size: 0.2
+  attack:
+    mode: gaussian_huber_boundary_target
+    gaussian_feature_std: 0.25
+    random_target_fraction: 0.0
+    random_target_std: 1.0
+    huber_boundary_fraction: 0.1
+    leverage_fraction: 0.0
+    leverage_attack_strength: 1.0
+    outlier_fraction: 0.0
+    seed: 123
+model:
+  name: huber_regression
+  delta: 0.2
+  l2: 1.0e-08
+  rho_grid:
+    type: logspace
+    start: -4
+    stop: -1
+    num: 7
+solver:
+  preference: MOSEK
+  strict: false
+certificate_track:
+  output_dir: results/certified_benchmark_bounds_balanced/huber_appliances_energy
+  pilot_fraction: 0.1
+  clip_quantile: 0.0
+  delta: 0.05
+  confidence_mode: marginal
+  num_claims: 1
+  parameter_radius: 10.0
+  lambda_cap: null
+  ramp_width: 0.1
+  hyperparameters:
+    proximal_bundle:
+      proximal_eta: 2.0
+      max_bundle_iterations: 60
+      master_max_iterations: 1200
+      gap_negative_tolerance: 1.0e-06
+      predicted_reduction_tolerance: 1.0e-07
+    tau_policy:
+      type: max_absolute_residual
+      maximum_absolute_residual: 0.4
+    oracle_safe_prefix:
+      target_growth_batch: 128
+      correction_residual_fraction: 0.05
+  rho_hyperparameters:
+    '0.1':
+      bootstrap_batch: 512
+      bootstrap_min_T: 512
+      tau_policy:
+        type: max_absolute_residual
+        maximum_absolute_residual: 0.2
+      oracle_safe_prefix:
+        initial_selected_size: 512
+        target_growth_batch: 96
+      proximal_bundle:
+        proximal_eta: 3.0
+        master_gap_abs_tol: 0.0003
+        master_gap_rel_tol: 0.0003
+        master_dual_kkt_tol: 0.002
+methods:
+- full_cvxpy
+- dualcore_cvxpy
+- p2l_cvxpy
+- MRO-CVX-same-rho
+- pafo
+hyperparameters:
+  coreset_ratio: 0.15
+  mro:
+    selected_main_ratio: 0.15
+    k_ratios:
+    - 0.01
+    - 0.025
+    - 0.05
+    - 0.1
+    - 0.15
+    - 0.25
+    - 0.5
+    include_k_full_sanity: true
+    use_adjusted_rho: false
+    kmeans_n_init: 10
+    deterministic_kmeans: true
+    exact_if_full: true
+    include_clustering_time_in_total: true
+  tau_score: 0.04
+  score_mode: huber_loss
+  pafo_variant: selected_prefix_preferent
+  pafo_batching: oracle_residual_budget_safe_prefix
+  correction_optimizer: proximal_bundle
+  proximal_bundle:
+    proximal_eta: 0.5
+    serious_beta: 0.2
+    bundle_memory_policy: centre_plus_recent
+    max_bundle_cuts: 32
+    max_bundle_iterations: 35
+    master_step_scale: 1.0
+    master_max_iterations: 800
+    master_gap_abs_tol: 0.001
+    master_gap_rel_tol: 0.001
+    master_dual_kkt_tol: 0.005
+    feasibility_tolerance: 1.0e-08
+    lower_model_tolerance: 1.0e-07
+    gap_negative_tolerance: 1.0e-07
+    predicted_reduction_tolerance: 1.0e-06
+    stall_point_tolerance: 1.0e-09
+    max_stalled_bundle_iterations: 3
+    transport_bundle: true
+  residual_budget:
+    target_residual_fraction: 0.24
+    max_batch_absolute: null
+    numerical_eps: 1.0e-12
+    invariant_tolerance: 1.0e-09
+  J_max: 10000
+  residual_check_every: 1
+  stop_rule: max
+  p2l_add_batch: 1024
+  K_inner: 200
+  step_scale: 0.6
+  inner_batch_size: 0
+  final_polish_mode: adam
+  final_polish_steps: 0
+  final_polish_batch: 2048
+  final_polish_step_scale: 0.03
+  final_adam_lr: 0.001
+  final_adam_lr_decay: 0.0
+  final_lbfgs_maxiter: 50
+  final_lbfgs_ftol: 1.0e-09
+  final_lbfgs_gtol: 1.0e-06
+  warm_start_mode: zero
+  pafo_tau_floor: 1.0e-12
+  bootstrap_outer_iters: 1
+  bootstrap_batch: 512
+  bootstrap_min_T: 512
+  bootstrap_strategy: top_prefix
+  tau_policy:
+    type: max_absolute_residual
+    maximum_absolute_residual: 0.4
+  oracle_safe_prefix:
+    initial_selected_size: 512
+    initial_selection_strategy: fixed_prefix
+    residual_policy: correction_target_plus_growth
+    correction_residual_fraction: 0.05
+    target_growth_batch: 128
+    residual_schedule: constant
+    invariant_tolerance: 1.0e-09
