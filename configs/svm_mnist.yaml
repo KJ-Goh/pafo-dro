@@ -74,7 +74,7 @@ hyperparameters:
     warm_start_radius_grid: false
     initial_lambda: 1.0
     max_prox_dual_iterations: 8
-  tau: 0.7
+  tau: 0.3
   stop_rule: max
   p2l_add_batch: 512
   pafo_variant: selected_prefix_preferent
@@ -87,7 +87,7 @@ hyperparameters:
     max_bundle_cuts: 32
     max_bundle_iterations: 60
     master_step_scale: 1.0
-    master_max_iterations: 1000
+    master_max_iterations: 1200
     master_gap_abs_tol: 1.0e-03
     master_gap_rel_tol: 1.0e-03
     master_dual_kkt_tol: 1.0e-02
@@ -114,18 +114,18 @@ hyperparameters:
   polish_batch: 512
   polish_eta0: 0.05
   bootstrap_outer_iters: 1
-  bootstrap_batch: 768
-  bootstrap_min_T: 768
+  bootstrap_batch: 3072
+  bootstrap_min_T: 3072
   bootstrap_strategy: top_prefix
   tau_policy:
     type: robust_slack
     maximum_acceptable_slack: 0.25
   oracle_safe_prefix:
-    initial_selected_size: 768
+    initial_selected_size: 3072
     initial_selection_strategy: fixed_prefix
     residual_policy: correction_target_plus_growth
-    correction_residual_fraction: 0.003
-    target_growth_batch: 96
+    correction_residual_fraction: 0.006
+    target_growth_batch: 256
     residual_schedule: constant
     invariant_tolerance: 1.0e-09
 certificate_track:
