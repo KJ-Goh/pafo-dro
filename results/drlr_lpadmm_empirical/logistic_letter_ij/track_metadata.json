@@ -1,0 +1,7 @@
+{
+  "certificate_track_source": false,
+  "empirical_dualcore_label": "dualcore_empirical",
+  "population_certificate_valid": false,
+  "reason": "adaptive attacked training and clean evaluation distributions differ",
+  "track": "attacked_performance"
+}

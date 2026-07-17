@@ -39,6 +39,7 @@ from pafo_dro.models.adapters import (
 )
 from pafo_dro.experiments.runner import rho_values_from_config, normalize_config
 from pafo_dro.models import get_model
+from pafo_dro.optimization.drlr_lpadmm import DRLRTheoremConfig, solve_drlr_certified, write_upstream_audit
 
 
 CERTIFICATE_COLUMNS = [
@@ -57,6 +58,13 @@ CERTIFICATE_COLUMNS = [
     "mro_time", "gao_valid", "gao_t1_constant", "gao_log_cover", "gao_t", "gao_radius",
     "gao_residual", "gao_mean_bound", "gao_ramp_bound", "gao_confidence", "gao_failure_reason",
     "gao_mean_status", "gao_ramp_status", "gao_ramp_uncapped", "gao_subject",
+    "drlr_valid", "drlr_status", "drlr_lambda", "drlr_objective_upper", "drlr_objective_lower",
+    "drlr_certified_full_gap", "drlr_outer_evaluations", "drlr_inner_iterations",
+    "drlr_beta_solves", "drlr_primal_residual", "drlr_dual_residual",
+    "drlr_beta_kkt_residual", "drlr_paper_native_inner_theorem_valid",
+    "drlr_full_empirical_gap_certificate_valid", "drlr_test_accuracy",
+    "drlr_time", "drlr_gao_mean_bound", "drlr_gao_ramp_bound",
+    "drlr_gao_mean_status", "drlr_gao_ramp_status", "drlr_gao_ramp_uncapped",
     "test_mean_loss", "test_tail_frequency", "test_ramp_mean", "test_rmse", "pafo_time",
     "test_accuracy", "dualcore_test_accuracy", "mro_test_accuracy", "dualcore_test_rmse", "mro_test_rmse",
     "pafo_beats_dualcore_rmse", "pafo_beats_dualcore_runtime", "pafo_beats_mro_rmse",
@@ -850,6 +858,85 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
         mro_time = mro_row_raw.get("time_total", "")
         dual_theta_norm = dual_row_raw.get("w_norm", "")
         mro_theta_norm = mro_row_raw.get("w_norm", "")
+        drlr_result = None
+        drlr_gao_mean = _invalid_theorem_bound(
+            method="Gao",
+            task=model_key,
+            theorem_quantity="original_expected_classification_loss",
+            subject_model="drlr_lpadmm_model",
+            status="not_applicable_model_specific" if model_key != "logistic" else "solver_invalid",
+            event="E_P[loss(theta,Z)]",
+            reason="DRLR-LPADMM is model-specific to logistic." if model_key != "logistic" else "DRLR-LPADMM theorem run did not complete.",
+            confidence_failure=delta_eff,
+        )
+        drlr_gao_ramp = _invalid_theorem_bound(
+            method="Gao",
+            task=model_key,
+            theorem_quantity="pafo_aligned_ramp_tail_probability",
+            subject_model="drlr_lpadmm_model",
+            status="not_applicable_model_specific" if model_key != "logistic" else "solver_invalid",
+            event="P(pafo_score(theta,Z) > tau_certificate)",
+            reason="DRLR-LPADMM is model-specific to logistic." if model_key != "logistic" else "DRLR-LPADMM theorem run did not complete.",
+            confidence_failure=delta_eff,
+        )
+        drlr_warning = ""
+        if model_key == "logistic":
+            try:
+                lambda_track = None if lambda_cap in ("", None) else float(lambda_cap)
+                drlr_cfg = DRLRTheoremConfig.from_dict((hp.get("drlr_lpadmm", {}) or {}))
+                drlr_result = solve_drlr_certified(
+                    data.bundle.X_train,
+                    data.bundle.y_train,
+                    rho_w=float(rho),
+                    kappa_label=float(kappa),
+                    config=drlr_cfg,
+                    X_test=data.bundle.X_test,
+                    y_test=data.bundle.y_test,
+                    lambda_track=lambda_track,
+                )
+                class_support = _classification_support_with_label_cost(data, kappa)
+                w_drlr = np.asarray(drlr_result.beta, dtype=np.float64)
+                lam_drlr = float(drlr_result.lambda_opt)
+                loss_lip = classification_loss_lipschitz_bound(parameter_radius, data.support.feature_radius, kappa)
+                drlr_loss_values = _classification_loss_values(model_key, data.bundle.X_train, data.bundle.y_train, w_drlr)
+                drlr_score_values = _classification_score(
+                    module, model_key, data.bundle.X_train, data.bundle.y_train, w_drlr, lam_drlr, kappa, hp
+                )
+                drlr_gao_mean = gao_theorem_bound(
+                    method="Gao",
+                    task=model_key,
+                    theorem_quantity="original_expected_classification_loss",
+                    subject_model="drlr_lpadmm_model",
+                    empirical_mean=float(np.mean(drlr_loss_values)),
+                    n=data.bundle.n_train,
+                    delta_eff=delta_eff,
+                    support=class_support,
+                    parameter_dimension=data.bundle.d,
+                    parameter_radius=parameter_radius,
+                    lipschitz_z=loss_lip,
+                    chi_param_bar=data.support.feature_radius,
+                    event="E_P[loss(theta,Z)]",
+                    probability=False,
+                )
+                drlr_score_chi = classification_score_parameter_envelope(data.support.feature_radius, kappa)
+                drlr_gao_ramp = gao_theorem_bound(
+                    method="Gao",
+                    task=model_key,
+                    theorem_quantity="pafo_aligned_ramp_tail_probability",
+                    subject_model="drlr_lpadmm_model",
+                    empirical_mean=float(np.mean(ramp_values(drlr_score_values, tau_certificate, gamma))),
+                    n=data.bundle.n_train,
+                    delta_eff=delta_eff,
+                    support=class_support,
+                    parameter_dimension=data.bundle.d + 1,
+                    parameter_radius=float(np.sqrt(parameter_radius ** 2 + max(lam_drlr, 1.0) ** 2)),
+                    lipschitz_z=loss_lip * ramp_lipschitz(gamma),
+                    chi_param_bar=drlr_score_chi * ramp_lipschitz(gamma),
+                    event="P(pafo_score(theta,Z) > tau_certificate)",
+                    probability=True,
+                )
+            except Exception as exc:
+                drlr_warning = f"DRLR theorem track failed: {type(exc).__name__}: {exc}"
         row = {
             "track": "clean_certificate",
             "task": data.bundle.task,
@@ -918,6 +1005,27 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             "gao_ramp_status": gao_ramp.status,
             "gao_ramp_uncapped": gao_ramp.uncapped_value if gao_ramp.uncapped_value is not None else "",
             "gao_subject": "full_cvxpy_model",
+            "drlr_valid": bool(drlr_result.valid) if drlr_result is not None else False,
+            "drlr_status": drlr_result.status if drlr_result is not None else ("not_applicable_model_specific" if model_key != "logistic" else "solver_invalid"),
+            "drlr_lambda": drlr_result.lambda_opt if drlr_result is not None else "",
+            "drlr_objective_upper": drlr_result.robust_objective_upper if drlr_result is not None else "",
+            "drlr_objective_lower": drlr_result.robust_objective_lower if drlr_result is not None else "",
+            "drlr_certified_full_gap": drlr_result.certified_full_gap if drlr_result is not None else "",
+            "drlr_outer_evaluations": drlr_result.outer_evaluations if drlr_result is not None else "",
+            "drlr_inner_iterations": drlr_result.inner_iterations if drlr_result is not None else "",
+            "drlr_beta_solves": drlr_result.beta_solves if drlr_result is not None else "",
+            "drlr_primal_residual": drlr_result.final_primal_residual if drlr_result is not None else "",
+            "drlr_dual_residual": drlr_result.final_dual_residual if drlr_result is not None else "",
+            "drlr_beta_kkt_residual": drlr_result.final_beta_kkt_residual if drlr_result is not None else "",
+            "drlr_paper_native_inner_theorem_valid": bool(drlr_result.paper_native_inner_theorem_valid) if drlr_result is not None else False,
+            "drlr_full_empirical_gap_certificate_valid": bool(drlr_result.full_empirical_gap_certificate_valid) if drlr_result is not None else False,
+            "drlr_test_accuracy": drlr_result.accuracy if drlr_result is not None and drlr_result.accuracy is not None else "",
+            "drlr_time": drlr_result.total_runtime_s if drlr_result is not None else "",
+            "drlr_gao_mean_bound": drlr_gao_mean.value if drlr_gao_mean.value is not None else "",
+            "drlr_gao_ramp_bound": drlr_gao_ramp.value if drlr_gao_ramp.value is not None else "",
+            "drlr_gao_mean_status": drlr_gao_mean.status,
+            "drlr_gao_ramp_status": drlr_gao_ramp.status,
+            "drlr_gao_ramp_uncapped": drlr_gao_ramp.uncapped_value if drlr_gao_ramp.uncapped_value is not None else "",
             "test_mean_loss": "",
             "test_tail_frequency": test_tail,
             "test_ramp_mean": test_ramp,
@@ -935,7 +1043,7 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             "pafo_beats_dualcore_accuracy": bool(test_acc != "" and dual_acc != "" and float(test_acc) >= float(dual_acc)),
             "pafo_beats_mro_accuracy": bool(test_acc != "" and mro_acc != "" and float(test_acc) >= float(mro_acc)),
             "certificate_compute_time": time.perf_counter() - start,
-            "warnings": "; ".join(filter(None, [warnings, *gao_mean.warnings, *gao_ramp.warnings])),
+            "warnings": "; ".join(filter(None, [warnings, drlr_warning, *gao_mean.warnings, *gao_ramp.warnings, *drlr_gao_mean.warnings, *drlr_gao_ramp.warnings])),
             "deviations": "; ".join(deviations),
         }
         class_support = _classification_support_with_label_cost(data, kappa)
@@ -967,6 +1075,16 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             "full_cvxpy_model": full_model.to_dict(),
             "gao_mean_certificate": gao_mean.to_dict(),
             "gao_ramp_certificate": gao_ramp.to_dict(),
+            "drlr_fit": None if drlr_result is None else {
+                "lambda_opt": drlr_result.lambda_opt,
+                "robust_objective_upper": drlr_result.robust_objective_upper,
+                "robust_objective_lower": drlr_result.robust_objective_lower,
+                "certified_full_gap": drlr_result.certified_full_gap,
+                "status": drlr_result.status,
+                "diagnostics": drlr_result.diagnostics,
+            },
+            "drlr_gao_mean_certificate": drlr_gao_mean.to_dict(),
+            "drlr_gao_ramp_certificate": drlr_gao_ramp.to_dict(),
         })
     csv_path = output_dir / "certificate_results.csv"
     with csv_path.open("w", newline="") as f:
@@ -977,6 +1095,43 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
     with jsonl_path.open("w", encoding="utf-8") as f:
         for record in json_records:
             f.write(json.dumps(record, sort_keys=True) + "\n")
+    write_upstream_audit(Path("external_references/DRLR_NIPS2019_exp"), output_dir)
+    with (output_dir / "drlr_outer_interval_trace.jsonl").open("w", encoding="utf-8") as f:
+        for record in json_records:
+            row = record["row"]
+            diag = ((record.get("drlr_fit") or {}).get("diagnostics") or {})
+            for trace in diag.get("outer_interval_trace", []) or []:
+                payload = {"rho": row.get("rho"), **trace}
+                f.write(json.dumps(payload, sort_keys=True) + "\n")
+    with (output_dir / "drlr_inner_gap_trace.jsonl").open("w", encoding="utf-8") as f:
+        for record in json_records:
+            row = record["row"]
+            diag = ((record.get("drlr_fit") or {}).get("diagnostics") or {})
+            for trace in diag.get("inner_gap_trace", []) or []:
+                payload = {"rho": row.get("rho"), **trace}
+                f.write(json.dumps(payload, sort_keys=True) + "\n")
+    assumption_path = output_dir / "drlr_theorem_assumption_audit.json"
+    assumption_path.write_text(json.dumps({
+        "paper": "Li, Huang, So, NeurIPS 2019",
+        "mode": "fixed_penalty_theorem",
+        "gamma": 1.0,
+        "uses_ergodic_average": True,
+        "rho_admm_condition": "rho_admm > (sqrt(3)+1)/(4N)",
+        "adaptive_empirical_claims_paper_theorem": False,
+        "objective_parity_with_pafo": model_key == "logistic",
+    }, indent=2, sort_keys=True), encoding="utf-8")
+    bounds_long = output_dir / "certificate_bounds_long.csv"
+    with bounds_long.open("w", newline="") as f:
+        fieldnames = ["rho", "method", "subject", "quantity", "value", "status", "valid"]
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({"rho": row["rho"], "method": "PAFO", "subject": "pafo_model", "quantity": "p2l_tail", "value": row.get("pafo_bound", ""), "status": "", "valid": row.get("pafo_valid", "")})
+            writer.writerow({"rho": row["rho"], "method": "Gao", "subject": "full_cvxpy_model", "quantity": "mean_loss", "value": row.get("gao_mean_bound", ""), "status": row.get("gao_mean_status", ""), "valid": row.get("gao_valid", "")})
+            writer.writerow({"rho": row["rho"], "method": "Gao", "subject": "full_cvxpy_model", "quantity": "ramp_tail", "value": row.get("gao_ramp_bound", ""), "status": row.get("gao_ramp_status", ""), "valid": row.get("gao_valid", "")})
+            writer.writerow({"rho": row["rho"], "method": "DRLR-LPADMM", "subject": "drlr_lpadmm_model", "quantity": "empirical_objective_gap", "value": row.get("drlr_certified_full_gap", ""), "status": row.get("drlr_status", ""), "valid": row.get("drlr_full_empirical_gap_certificate_valid", "")})
+            writer.writerow({"rho": row["rho"], "method": "Gao", "subject": "drlr_lpadmm_model", "quantity": "mean_loss", "value": row.get("drlr_gao_mean_bound", ""), "status": row.get("drlr_gao_mean_status", ""), "valid": row.get("drlr_valid", "")})
+            writer.writerow({"rho": row["rho"], "method": "Gao", "subject": "drlr_lpadmm_model", "quantity": "ramp_tail", "value": row.get("drlr_gao_ramp_bound", ""), "status": row.get("drlr_gao_ramp_status", ""), "valid": row.get("drlr_valid", "")})
     print(f"Wrote certificate CSV: {csv_path}")
     print(f"Wrote certificate JSONL: {jsonl_path}")
     return rows

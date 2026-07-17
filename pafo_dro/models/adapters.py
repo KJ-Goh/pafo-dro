@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -10,6 +11,7 @@ import numpy as np
 from pafo_dro.baselines import full_bundle, mro
 from pafo_dro.datasets import DatasetBundle, load_dataset
 from pafo_dro.kernels import load_kernel
+from pafo_dro.optimization.drlr_lpadmm import DRLREmpiricalConfig, solve_drlr_empirical
 
 
 def _stats_value(stats: object, *names: str, default: Any = 0.0) -> Any:
@@ -99,6 +101,20 @@ def _common_row(model: str, method: str, rho: float, data: DatasetBundle, stats:
         "full_bundle_status": str(_stats_value(stats, "full_bundle_status", default="")),
         "full_bundle_target": float(_stats_value(stats, "full_bundle_target", default=np.nan)),
         "full_bundle_selected_size": int(_stats_value(stats, "full_bundle_selected_size", default=0)),
+        "drlr_status": str(_stats_value(stats, "drlr_status", default="")),
+        "drlr_valid": bool(_stats_value(stats, "drlr_valid", default=False)),
+        "drlr_lambda": float(_stats_value(stats, "drlr_lambda", default=np.nan)),
+        "drlr_objective_lower": float(_stats_value(stats, "drlr_objective_lower", default=np.nan)),
+        "drlr_certified_full_gap": float(_stats_value(stats, "drlr_certified_full_gap", default=np.nan)),
+        "drlr_outer_evaluations": int(_stats_value(stats, "drlr_outer_evaluations", default=0)),
+        "drlr_inner_iterations": int(_stats_value(stats, "drlr_inner_iterations", default=0)),
+        "drlr_beta_solves": int(_stats_value(stats, "drlr_beta_solves", default=0)),
+        "drlr_primal_residual": float(_stats_value(stats, "drlr_primal_residual", default=np.nan)),
+        "drlr_dual_residual": float(_stats_value(stats, "drlr_dual_residual", default=np.nan)),
+        "drlr_beta_kkt_residual": float(_stats_value(stats, "drlr_beta_kkt_residual", default=np.nan)),
+        "drlr_objective_parity_with_pafo": bool(_stats_value(stats, "drlr_objective_parity_with_pafo", default=False)),
+        "drlr_paper_native_inner_theorem_valid": bool(_stats_value(stats, "drlr_paper_native_inner_theorem_valid", default=False)),
+        "drlr_full_empirical_gap_certificate_valid": bool(_stats_value(stats, "drlr_full_empirical_gap_certificate_valid", default=False)),
     }
     trace_rows = _stats_value(stats, "adaptive_trace", default=[])
     if trace_rows:
@@ -216,6 +232,50 @@ def _is_mro_method(method: str) -> bool:
 
 def _is_full_bundle_method(method: str) -> bool:
     return str(method).lower().replace("_", "-") in {"full-bundle", "full-proximal-bundle"}
+
+
+def _is_drlr_method(method: str) -> bool:
+    return str(method).lower().replace("_", "-") in {"drlr-lpadmm", "drlr-lp-admm"}
+
+
+def _drlr_stats(result: Any) -> SimpleNamespace:
+    return SimpleNamespace(
+        total_time=float(result.total_runtime_s),
+        solve_time=float(result.runtime_training_s + result.runtime_optimization_certificate_s),
+        construct_time=0.0,
+        outer_iters=int(result.outer_evaluations),
+        solve_calls=int(result.outer_evaluations),
+        avg_inner_steps=float(result.inner_iterations / max(result.outer_evaluations, 1)),
+        termination_reason=str(result.status),
+        correction_optimizer="drlr_lpadmm",
+        drlr_status=str(result.status),
+        drlr_valid=bool(result.valid),
+        drlr_lambda=float(result.lambda_opt),
+        drlr_objective_lower=float(result.robust_objective_lower) if result.robust_objective_lower is not None else float("nan"),
+        drlr_certified_full_gap=float(result.certified_full_gap) if result.certified_full_gap is not None else float("nan"),
+        drlr_outer_evaluations=int(result.outer_evaluations),
+        drlr_inner_iterations=int(result.inner_iterations),
+        drlr_beta_solves=int(result.beta_solves),
+        drlr_primal_residual=float(result.final_primal_residual),
+        drlr_dual_residual=float(result.final_dual_residual),
+        drlr_beta_kkt_residual=float(result.final_beta_kkt_residual),
+        drlr_objective_parity_with_pafo=bool(result.objective_parity_with_pafo),
+        drlr_paper_native_inner_theorem_valid=bool(result.paper_native_inner_theorem_valid),
+        drlr_full_empirical_gap_certificate_valid=bool(result.full_empirical_gap_certificate_valid),
+    )
+
+
+def _not_applicable_drlr_row(adapter: Any, data: DatasetBundle, rho: float) -> dict[str, Any]:
+    stats = SimpleNamespace(
+        total_time=0.0,
+        termination_reason="not_applicable_model_specific",
+        drlr_status="not_applicable_model_specific",
+        drlr_valid=False,
+        drlr_objective_parity_with_pafo=False,
+    )
+    row = _common_row(adapter.key, "DRLR-LPADMM", rho, data, stats)
+    row.update({"objective": float("nan"), "train_objective": float("nan")})
+    return row
 
 
 def _mro_k_from_config(data: DatasetBundle, hp: dict[str, Any]) -> tuple[int, float]:
@@ -458,6 +518,9 @@ class SVMAdapter(BaseModelAdapter):
         seed = cfg["experiment"].get("seed", 0)
         hp = _hyperparameters_for_rho(cfg, rho)
         domain_kwargs = _certificate_domain_kwargs(cfg)
+
+        if _is_drlr_method(method):
+            return _not_applicable_drlr_row(self, data, rho)
 
         if method == "full_cvxpy":
             w, lam, obj, stats = self.module.solve_full_cvxpy(data.X_train, data.y_train, kappa, rho, solver_preference=solver, **domain_kwargs)
@@ -721,6 +784,29 @@ class LogisticAdapter(BaseModelAdapter):
             row = self._row("full_bundle", rho, data, theta[:data.d], float(theta[data.d]), result.objective, result.stats, np.arange(data.n_train), kappa)
             return row
 
+        if _is_drlr_method(method):
+            drlr_cfg = DRLREmpiricalConfig.from_dict(hp.get("drlr_lpadmm", {}) or {})
+            result = solve_drlr_empirical(
+                data.X_train,
+                data.y_train,
+                rho_w=float(rho),
+                kappa_label=float(kappa),
+                config=drlr_cfg,
+                X_test=data.X_test,
+                y_test=data.y_test,
+            )
+            return self._row(
+                "DRLR-LPADMM",
+                rho,
+                data,
+                result.beta,
+                result.lambda_opt,
+                result.robust_objective_upper,
+                _drlr_stats(result),
+                np.arange(data.n_train),
+                kappa,
+            )
+
         if _is_mro_method(method):
             k, k_ratio = _mro_k_from_config(data, hp)
             A = mro.signed_feature_representation(data.X_train, data.y_train)
@@ -779,6 +865,9 @@ class RegressionAdapter(BaseModelAdapter):
         seed = cfg["experiment"].get("seed", 0)
         delta = cfg["model"].get("delta", cfg["model"].get("epsilon", 1.0))
         l2 = cfg["model"].get("l2", 1e-8)
+
+        if _is_drlr_method(method):
+            return _not_applicable_drlr_row(self, data, rho)
 
         if method == "full_cvxpy":
             beta, bias, obj, stats = self.module.full_robust_regression_cvxpy(

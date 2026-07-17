@@ -1,0 +1,208 @@
+{
+  "certificate_track": {
+    "clip_quantile": 0.0,
+    "confidence_mode": "marginal",
+    "delta": 0.05,
+    "hyperparameters": {
+      "bootstrap_batch": 280,
+      "drlr_lpadmm": {
+        "admm_penalty_scale": 4.0,
+        "beta_solver": "dense_cholesky",
+        "max_inner_iterations": 800,
+        "max_outer_intervals": 24,
+        "target_full_gap": 0.25,
+        "target_inner_gap": 0.0005,
+        "tol_beta_kkt": 1e-06,
+        "tol_dual": 2e-05,
+        "tol_mu_prox": 1e-06,
+        "tol_objective": 1e-08,
+        "tol_primal": 2e-05,
+        "use_paper_native_average": true
+      },
+      "final_polish_steps": 0,
+      "oracle_safe_prefix": {
+        "correction_residual_fraction": 0.012,
+        "initial_selected_size": 280,
+        "target_growth_batch": 64
+      },
+      "polish_steps": 0,
+      "proximal_bundle": {
+        "master_max_iterations": 3000,
+        "max_bundle_iterations": 220,
+        "proximal_eta": 1.0
+      },
+      "ray_polish": false,
+      "stop_quantile": 1.0
+    },
+    "lambda_cap": null,
+    "num_claims": 1,
+    "output_dir": "results/certified_benchmark_bounds/logistic_letter_ij",
+    "parameter_radius": 10.0,
+    "pilot_fraction": 0.1,
+    "ramp_width": 0.1,
+    "rho_hyperparameters": {
+      "0.1": {
+        "bootstrap_batch": 320,
+        "oracle_safe_prefix": {
+          "correction_residual_fraction": 0.02,
+          "initial_selected_size": 320,
+          "target_growth_batch": 128
+        },
+        "proximal_bundle": {
+          "master_max_iterations": 2500,
+          "max_bundle_iterations": 160,
+          "proximal_eta": 1.0
+        }
+      }
+    }
+  },
+  "dataset": {
+    "attack": {
+      "boundary_label_flip_fraction": 0.1,
+      "gaussian_noise_std": 0.5,
+      "mode": "gaussian_boundary_label_flip",
+      "random_label_flip_fraction": 0.1,
+      "seed": 123
+    },
+    "local_path": "data/letter+recognition/letter-recognition.data",
+    "name": "letter_ij",
+    "negative_letter": "J",
+    "official_train_rows": 16000,
+    "positive_letter": "I"
+  },
+  "experiment": {
+    "name": "logistic_letter_ij_preferent_pafo",
+    "output_dir": "results/drlr_lpadmm_empirical/logistic_letter_ij",
+    "results_file": "results.csv",
+    "seed": 0
+  },
+  "hyperparameters": {
+    "J_max": 10000,
+    "K_inner": 120,
+    "bootstrap_batch": 240,
+    "bootstrap_outer_iters": 1,
+    "bootstrap_strategy": "top_prefix",
+    "coreset_ratio": 0.15,
+    "correction_optimizer": "proximal_bundle",
+    "drlr_lpadmm": {
+      "beta_solver": "dense_cholesky",
+      "final_max_inner_iterations": 800,
+      "final_tol_dual": 5e-06,
+      "final_tol_primal": 5e-06,
+      "initial_admm_penalty": 0.001,
+      "max_inner_iterations": 400,
+      "outer_lambda_tolerance": 0.001,
+      "outer_max_evaluations": 22,
+      "outer_method": "golden",
+      "penalty_growth": 1.04,
+      "tol_beta_kkt": 1e-06,
+      "tol_dual": 1e-05,
+      "tol_objective": 1e-07,
+      "tol_primal": 1e-05,
+      "warm_start_outer": true,
+      "warm_start_radius_grid": false
+    },
+    "eta0": 0.7,
+    "final_polish_batch": 1024,
+    "final_polish_eta0": 0.03,
+    "final_polish_steps": 0,
+    "full_bundle": {
+      "bundle_memory_policy": "centre_plus_recent",
+      "master_max_iterations": 1500,
+      "max_bundle_cuts": 32,
+      "max_bundle_iterations": 60,
+      "predicted_reduction_tolerance": 0.001,
+      "target_fraction": 0.001
+    },
+    "inner_batch_size": 384,
+    "logit_score_mode": "slack",
+    "max_active_ratio": 1.0,
+    "mro": {
+      "deterministic_kmeans": true,
+      "exact_if_full": true,
+      "include_clustering_time_in_total": true,
+      "include_k_full_sanity": true,
+      "k_ratios": [
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.15,
+        0.25,
+        0.5
+      ],
+      "kmeans_n_init": 10,
+      "selected_main_ratio": 0.15,
+      "use_adjusted_rho": false
+    },
+    "oracle_safe_prefix": {
+      "correction_residual_fraction": 0.011,
+      "initial_selected_size": 240,
+      "initial_selection_strategy": "fixed_prefix",
+      "invariant_tolerance": 1e-09,
+      "residual_policy": "correction_target_plus_growth",
+      "residual_schedule": "constant",
+      "target_growth_batch": 128
+    },
+    "p2l_add_batch": 512,
+    "pafo_alpha": 0.05,
+    "pafo_batching": "oracle_residual_budget_safe_prefix",
+    "pafo_tau_floor": 1e-12,
+    "pafo_variant": "selected_prefix_preferent",
+    "proximal_bundle": {
+      "bundle_memory_policy": "centre_plus_recent",
+      "feasibility_tolerance": 1e-08,
+      "gap_negative_tolerance": 1e-07,
+      "lower_model_tolerance": 1e-07,
+      "master_dual_kkt_tol": 0.005,
+      "master_gap_abs_tol": 0.001,
+      "master_gap_rel_tol": 0.001,
+      "master_max_iterations": 1500,
+      "master_step_scale": 1.0,
+      "max_bundle_cuts": 32,
+      "max_bundle_iterations": 60,
+      "max_stalled_bundle_iterations": 3,
+      "predicted_reduction_tolerance": 1e-06,
+      "proximal_eta": 0.25,
+      "serious_beta": 0.2,
+      "stall_point_tolerance": 1e-09,
+      "transport_bundle": true
+    },
+    "ray_polish": false,
+    "residual_budget": {
+      "invariant_tolerance": 1e-09,
+      "max_batch_absolute": null,
+      "numerical_eps": 1e-12,
+      "target_residual_fraction": 0.1
+    },
+    "residual_check_every": 5,
+    "stop_rule": "max",
+    "tau": 0.7,
+    "tau_policy": {
+      "minimum_margin": 0.05,
+      "type": "logistic_margin"
+    },
+    "warm_start_mode": "zero"
+  },
+  "methods": [
+    "full_cvxpy",
+    "dualcore_cvxpy",
+    "MRO-CVX-same-rho",
+    "DRLR-LPADMM",
+    "pafo"
+  ],
+  "model": {
+    "kappa": 0.5,
+    "name": "logistic",
+    "rho_grid": {
+      "num": 7,
+      "start": -4,
+      "stop": -1,
+      "type": "logspace"
+    }
+  },
+  "solver": {
+    "preference": "MOSEK",
+    "strict": false
+  }
+}

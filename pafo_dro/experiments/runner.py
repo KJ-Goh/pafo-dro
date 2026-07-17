@@ -44,6 +44,11 @@ RESULT_COLUMNS = [
     "mro_epsilon_base_ek", "mro_epsilon_cert", "mro_rho_cert",
     "mro_certificate_status", "mro_constants_provenance", "mro_ek_regime",
     "full_bundle_status", "full_bundle_target", "full_bundle_selected_size",
+    "drlr_status", "drlr_valid", "drlr_lambda", "drlr_objective_lower",
+    "drlr_certified_full_gap", "drlr_outer_evaluations", "drlr_inner_iterations",
+    "drlr_beta_solves", "drlr_primal_residual", "drlr_dual_residual",
+    "drlr_beta_kkt_residual", "drlr_objective_parity_with_pafo",
+    "drlr_paper_native_inner_theorem_valid", "drlr_full_empirical_gap_certificate_valid",
 ]
 
 

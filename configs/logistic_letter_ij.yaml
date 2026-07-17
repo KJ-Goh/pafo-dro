@@ -32,6 +32,7 @@ methods:
 - p2l_cvxpy
 - MRO-CVX-same-rho
 - full_bundle
+- DRLR-LPADMM
 - pafo
 hyperparameters:
   coreset_ratio: 0.15
@@ -58,6 +59,23 @@ hyperparameters:
     predicted_reduction_tolerance: 1.0e-03
     max_bundle_cuts: 32
     bundle_memory_policy: centre_plus_recent
+  drlr_lpadmm:
+    initial_admm_penalty: 0.001
+    penalty_growth: 1.04
+    max_inner_iterations: 400
+    tol_primal: 1.0e-05
+    tol_dual: 1.0e-05
+    tol_objective: 1.0e-07
+    tol_beta_kkt: 1.0e-06
+    outer_method: golden
+    outer_lambda_tolerance: 1.0e-03
+    outer_max_evaluations: 22
+    beta_solver: dense_cholesky
+    warm_start_outer: true
+    warm_start_radius_grid: false
+    final_max_inner_iterations: 800
+    final_tol_primal: 5.0e-06
+    final_tol_dual: 5.0e-06
   tau: 0.7
   max_active_ratio: 1.0
   p2l_add_batch: 512
@@ -135,6 +153,19 @@ certificate_track:
       proximal_eta: 1.0
       max_bundle_iterations: 220
       master_max_iterations: 3000
+    drlr_lpadmm:
+      admm_penalty_scale: 4.0
+      max_inner_iterations: 800
+      tol_primal: 2.0e-05
+      tol_dual: 2.0e-05
+      tol_objective: 1.0e-08
+      tol_beta_kkt: 1.0e-06
+      tol_mu_prox: 1.0e-06
+      target_inner_gap: 5.0e-04
+      target_full_gap: 7.0e-01
+      max_outer_intervals: 24
+      beta_solver: dense_cholesky
+      use_paper_native_average: true
     oracle_safe_prefix:
       initial_selected_size: 280
       target_growth_batch: 64
