@@ -12,6 +12,7 @@ from pafo_dro.baselines import full_bundle, mro
 from pafo_dro.datasets import DatasetBundle, load_dataset
 from pafo_dro.kernels import load_kernel
 from pafo_dro.optimization.drlr_lpadmm import DRLREmpiricalConfig, solve_drlr_empirical
+from pafo_dro.optimization.epi_drsvm import EpiDRSVMEmpiricalConfig, solve_epi_ippa, solve_epi_isg
 
 
 def _stats_value(stats: object, *names: str, default: Any = 0.0) -> Any:
@@ -115,6 +116,25 @@ def _common_row(model: str, method: str, rho: float, data: DatasetBundle, stats:
         "drlr_objective_parity_with_pafo": bool(_stats_value(stats, "drlr_objective_parity_with_pafo", default=False)),
         "drlr_paper_native_inner_theorem_valid": bool(_stats_value(stats, "drlr_paper_native_inner_theorem_valid", default=False)),
         "drlr_full_empirical_gap_certificate_valid": bool(_stats_value(stats, "drlr_full_empirical_gap_certificate_valid", default=False)),
+        "epi_status": str(_stats_value(stats, "epi_status", default="")),
+        "epi_valid": bool(_stats_value(stats, "epi_valid", default=False)),
+        "epi_lambda": float(_stats_value(stats, "epi_lambda", default=np.nan)),
+        "epi_objective_lower": float(_stats_value(stats, "epi_objective_lower", default=np.nan)),
+        "epi_empirical_gap_bound": float(_stats_value(stats, "epi_empirical_gap_bound", default=np.nan)),
+        "epi_generic_rate_bound": float(_stats_value(stats, "epi_generic_rate_bound", default=np.nan)),
+        "epi_best_epoch": int(_stats_value(stats, "epi_best_epoch", default=0)),
+        "epi_epochs_completed": int(_stats_value(stats, "epi_epochs_completed", default=0)),
+        "epi_sample_updates": int(_stats_value(stats, "epi_sample_updates", default=0)),
+        "epi_full_objective_evaluations": int(_stats_value(stats, "epi_full_objective_evaluations", default=0)),
+        "epi_soc_projections": int(_stats_value(stats, "epi_soc_projections", default=0)),
+        "epi_proximal_updates": int(_stats_value(stats, "epi_proximal_updates", default=0)),
+        "epi_maximum_prox_kkt_residual": float(_stats_value(stats, "epi_maximum_prox_kkt_residual", default=np.nan)),
+        "epi_maximum_feasibility_residual": float(_stats_value(stats, "epi_maximum_feasibility_residual", default=np.nan)),
+        "epi_subgradient_bound_L": float(_stats_value(stats, "epi_subgradient_bound_L", default=np.nan)),
+        "epi_paper_generic_rate_valid": bool(_stats_value(stats, "epi_paper_generic_rate_valid", default=False)),
+        "epi_paper_linear_rate_valid": bool(_stats_value(stats, "epi_paper_linear_rate_valid", default=False)),
+        "epi_a_posteriori_empirical_gap_valid": bool(_stats_value(stats, "epi_a_posteriori_empirical_gap_valid", default=False)),
+        "epi_objective_parity_with_pafo": bool(_stats_value(stats, "epi_objective_parity_with_pafo", default=False)),
     }
     trace_rows = _stats_value(stats, "adaptive_trace", default=[])
     if trace_rows:
@@ -238,6 +258,40 @@ def _is_drlr_method(method: str) -> bool:
     return str(method).lower().replace("_", "-") in {"drlr-lpadmm", "drlr-lp-admm"}
 
 
+def _is_epi_method(method: str) -> bool:
+    return str(method).lower().replace("_", "-") in {"epi-ippa-l2", "epi-isg-l2", "epi-misg-l2", "epi-hybrid-l2", "epi-isg-l2-theorem"}
+
+
+def _epi_stats(result: Any) -> SimpleNamespace:
+    return SimpleNamespace(
+        total_time=float(result.total_runtime_s),
+        solve_time=float(result.runtime_training_s + result.runtime_optimization_certificate_s),
+        outer_iters=int(result.epochs_completed),
+        solve_calls=int(result.full_objective_evaluations),
+        termination_reason=str(result.status),
+        correction_optimizer="epi_drsvm",
+        epi_status=str(result.status),
+        epi_valid=bool(result.valid),
+        epi_lambda=float(result.lam),
+        epi_objective_lower=float(result.dual_lower_bound_cheap) if result.dual_lower_bound_cheap is not None else float("nan"),
+        epi_empirical_gap_bound=float(result.empirical_gap_bound) if result.empirical_gap_bound is not None else float("nan"),
+        epi_generic_rate_bound=float(result.generic_rate_bound) if result.generic_rate_bound is not None else float("nan"),
+        epi_best_epoch=int(result.best_epoch),
+        epi_epochs_completed=int(result.epochs_completed),
+        epi_sample_updates=int(result.sample_updates),
+        epi_full_objective_evaluations=int(result.full_objective_evaluations),
+        epi_soc_projections=int(result.soc_projections),
+        epi_proximal_updates=int(result.proximal_updates),
+        epi_maximum_prox_kkt_residual=float(result.maximum_prox_kkt_residual) if result.maximum_prox_kkt_residual is not None else float("nan"),
+        epi_maximum_feasibility_residual=float(result.maximum_feasibility_residual),
+        epi_subgradient_bound_L=float(result.subgradient_bound_L) if result.subgradient_bound_L is not None else float("nan"),
+        epi_paper_generic_rate_valid=bool(result.paper_generic_rate_valid),
+        epi_paper_linear_rate_valid=bool(result.paper_linear_rate_valid),
+        epi_a_posteriori_empirical_gap_valid=bool(result.a_posteriori_empirical_gap_valid),
+        epi_objective_parity_with_pafo=bool(result.objective_parity_with_pafo),
+    )
+
+
 def _drlr_stats(result: Any) -> SimpleNamespace:
     return SimpleNamespace(
         total_time=float(result.total_runtime_s),
@@ -274,6 +328,19 @@ def _not_applicable_drlr_row(adapter: Any, data: DatasetBundle, rho: float) -> d
         drlr_objective_parity_with_pafo=False,
     )
     row = _common_row(adapter.key, "DRLR-LPADMM", rho, data, stats)
+    row.update({"objective": float("nan"), "train_objective": float("nan")})
+    return row
+
+
+def _not_applicable_epi_row(adapter: Any, data: DatasetBundle, rho: float) -> dict[str, Any]:
+    stats = SimpleNamespace(
+        total_time=0.0,
+        termination_reason="not_applicable_model_specific",
+        epi_status="not_applicable_model_specific",
+        epi_valid=False,
+        epi_objective_parity_with_pafo=False,
+    )
+    row = _common_row(adapter.key, "EPI-IPPA-L2", rho, data, stats)
     row.update({"objective": float("nan"), "train_objective": float("nan")})
     return row
 
@@ -521,6 +588,31 @@ class SVMAdapter(BaseModelAdapter):
 
         if _is_drlr_method(method):
             return _not_applicable_drlr_row(self, data, rho)
+
+        if _is_epi_method(method):
+            epi_cfg = EpiDRSVMEmpiricalConfig.from_dict(hp.get("epi_drsvm", {}) or {})
+            if "isg" in str(method).lower() and "ippa" not in str(method).lower():
+                result = solve_epi_isg(
+                    data.X_train,
+                    data.y_train,
+                    rho_w=float(rho),
+                    kappa_label=float(kappa),
+                    config=epi_cfg,
+                    theorem_mode=False,
+                    X_test=data.X_test,
+                    y_test=data.y_test,
+                )
+            else:
+                result = solve_epi_ippa(
+                    data.X_train,
+                    data.y_train,
+                    rho_w=float(rho),
+                    kappa_label=float(kappa),
+                    config=epi_cfg,
+                    X_test=data.X_test,
+                    y_test=data.y_test,
+                )
+            return self._row(result.method, rho, data, result.w, result.lam, result.robust_objective_upper, _epi_stats(result), np.arange(data.n_train), kappa)
 
         if method == "full_cvxpy":
             w, lam, obj, stats = self.module.solve_full_cvxpy(data.X_train, data.y_train, kappa, rho, solver_preference=solver, **domain_kwargs)
@@ -807,6 +899,9 @@ class LogisticAdapter(BaseModelAdapter):
                 kappa,
             )
 
+        if _is_epi_method(method):
+            return _not_applicable_epi_row(self, data, rho)
+
         if _is_mro_method(method):
             k, k_ratio = _mro_k_from_config(data, hp)
             A = mro.signed_feature_representation(data.X_train, data.y_train)
@@ -868,6 +963,8 @@ class RegressionAdapter(BaseModelAdapter):
 
         if _is_drlr_method(method):
             return _not_applicable_drlr_row(self, data, rho)
+        if _is_epi_method(method):
+            return _not_applicable_epi_row(self, data, rho)
 
         if method == "full_cvxpy":
             beta, bias, obj, stats = self.module.full_robust_regression_cvxpy(

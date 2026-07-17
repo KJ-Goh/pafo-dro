@@ -40,6 +40,7 @@ from pafo_dro.models.adapters import (
 from pafo_dro.experiments.runner import rho_values_from_config, normalize_config
 from pafo_dro.models import get_model
 from pafo_dro.optimization.drlr_lpadmm import DRLRTheoremConfig, solve_drlr_certified, write_upstream_audit
+from pafo_dro.optimization.epi_drsvm import EpiDRSVMTheoremConfig, solve_epi_isg, write_upstream_audit as write_epi_upstream_audit
 
 
 CERTIFICATE_COLUMNS = [
@@ -65,6 +66,11 @@ CERTIFICATE_COLUMNS = [
     "drlr_full_empirical_gap_certificate_valid", "drlr_test_accuracy",
     "drlr_time", "drlr_gao_mean_bound", "drlr_gao_ramp_bound",
     "drlr_gao_mean_status", "drlr_gao_ramp_status", "drlr_gao_ramp_uncapped",
+    "epi_valid", "epi_status", "epi_lambda", "epi_objective_upper", "epi_objective_lower",
+    "epi_empirical_gap_bound", "epi_generic_rate_bound", "epi_paper_generic_rate_valid",
+    "epi_paper_linear_rate_valid", "epi_a_posteriori_empirical_gap_valid",
+    "epi_test_accuracy", "epi_time", "epi_gao_mean_bound", "epi_gao_ramp_bound",
+    "epi_gao_mean_status", "epi_gao_ramp_status", "epi_gao_ramp_uncapped",
     "test_mean_loss", "test_tail_frequency", "test_ramp_mean", "test_rmse", "pafo_time",
     "test_accuracy", "dualcore_test_accuracy", "mro_test_accuracy", "dualcore_test_rmse", "mro_test_rmse",
     "pafo_beats_dualcore_rmse", "pafo_beats_dualcore_runtime", "pafo_beats_mro_rmse",
@@ -937,6 +943,84 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
                 )
             except Exception as exc:
                 drlr_warning = f"DRLR theorem track failed: {type(exc).__name__}: {exc}"
+        epi_result = None
+        epi_gao_mean = _invalid_theorem_bound(
+            method="Gao",
+            task=model_key,
+            theorem_quantity="original_expected_classification_loss",
+            subject_model="epi_drsvm_model",
+            status="not_applicable_model_specific" if model_key != "svm" else "solver_invalid",
+            event="E_P[loss(theta,Z)]",
+            reason="EPI-DRSVM is model-specific to SVM." if model_key != "svm" else "EPI-DRSVM theorem run did not complete.",
+            confidence_failure=delta_eff,
+        )
+        epi_gao_ramp = _invalid_theorem_bound(
+            method="Gao",
+            task=model_key,
+            theorem_quantity="pafo_aligned_ramp_tail_probability",
+            subject_model="epi_drsvm_model",
+            status="not_applicable_model_specific" if model_key != "svm" else "solver_invalid",
+            event="P(pafo_score(theta,Z) > tau_certificate)",
+            reason="EPI-DRSVM is model-specific to SVM." if model_key != "svm" else "EPI-DRSVM theorem run did not complete.",
+            confidence_failure=delta_eff,
+        )
+        epi_warning = ""
+        if model_key == "svm":
+            try:
+                epi_cfg = EpiDRSVMTheoremConfig.from_dict((hp.get("epi_drsvm", {}) or {}))
+                epi_result = solve_epi_isg(
+                    data.bundle.X_train,
+                    data.bundle.y_train,
+                    rho_w=float(rho),
+                    kappa_label=float(kappa),
+                    config=epi_cfg,
+                    theorem_mode=True,
+                    X_test=data.bundle.X_test,
+                    y_test=data.bundle.y_test,
+                )
+                class_support = _classification_support_with_label_cost(data, kappa)
+                w_epi = np.asarray(epi_result.w, dtype=np.float64)
+                lam_epi = float(epi_result.lam)
+                loss_lip = classification_loss_lipschitz_bound(parameter_radius, data.support.feature_radius, kappa)
+                epi_loss_values = _classification_loss_values(model_key, data.bundle.X_train, data.bundle.y_train, w_epi)
+                epi_score_values = _classification_score(
+                    module, model_key, data.bundle.X_train, data.bundle.y_train, w_epi, lam_epi, kappa, hp
+                )
+                epi_gao_mean = gao_theorem_bound(
+                    method="Gao",
+                    task=model_key,
+                    theorem_quantity="original_expected_classification_loss",
+                    subject_model="epi_drsvm_model",
+                    empirical_mean=float(np.mean(epi_loss_values)),
+                    n=data.bundle.n_train,
+                    delta_eff=delta_eff,
+                    support=class_support,
+                    parameter_dimension=data.bundle.d,
+                    parameter_radius=parameter_radius,
+                    lipschitz_z=loss_lip,
+                    chi_param_bar=data.support.feature_radius,
+                    event="E_P[loss(theta,Z)]",
+                    probability=False,
+                )
+                epi_score_chi = classification_score_parameter_envelope(data.support.feature_radius, kappa)
+                epi_gao_ramp = gao_theorem_bound(
+                    method="Gao",
+                    task=model_key,
+                    theorem_quantity="pafo_aligned_ramp_tail_probability",
+                    subject_model="epi_drsvm_model",
+                    empirical_mean=float(np.mean(ramp_values(epi_score_values, tau_certificate, gamma))),
+                    n=data.bundle.n_train,
+                    delta_eff=delta_eff,
+                    support=class_support,
+                    parameter_dimension=data.bundle.d + 1,
+                    parameter_radius=float(np.sqrt(parameter_radius ** 2 + max(lam_epi, 1.0) ** 2)),
+                    lipschitz_z=loss_lip * ramp_lipschitz(gamma),
+                    chi_param_bar=epi_score_chi * ramp_lipschitz(gamma),
+                    event="P(pafo_score(theta,Z) > tau_certificate)",
+                    probability=True,
+                )
+            except Exception as exc:
+                epi_warning = f"EPI theorem track failed: {type(exc).__name__}: {exc}"
         row = {
             "track": "clean_certificate",
             "task": data.bundle.task,
@@ -1026,6 +1110,23 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             "drlr_gao_mean_status": drlr_gao_mean.status,
             "drlr_gao_ramp_status": drlr_gao_ramp.status,
             "drlr_gao_ramp_uncapped": drlr_gao_ramp.uncapped_value if drlr_gao_ramp.uncapped_value is not None else "",
+            "epi_valid": bool(epi_result.valid) if epi_result is not None else False,
+            "epi_status": epi_result.status if epi_result is not None else ("not_applicable_model_specific" if model_key != "svm" else "solver_invalid"),
+            "epi_lambda": epi_result.lam if epi_result is not None else "",
+            "epi_objective_upper": epi_result.robust_objective_upper if epi_result is not None else "",
+            "epi_objective_lower": epi_result.dual_lower_bound_cheap if epi_result is not None else "",
+            "epi_empirical_gap_bound": epi_result.empirical_gap_bound if epi_result is not None else "",
+            "epi_generic_rate_bound": epi_result.generic_rate_bound if epi_result is not None else "",
+            "epi_paper_generic_rate_valid": bool(epi_result.paper_generic_rate_valid) if epi_result is not None else False,
+            "epi_paper_linear_rate_valid": bool(epi_result.paper_linear_rate_valid) if epi_result is not None else False,
+            "epi_a_posteriori_empirical_gap_valid": bool(epi_result.a_posteriori_empirical_gap_valid) if epi_result is not None else False,
+            "epi_test_accuracy": epi_result.accuracy if epi_result is not None and epi_result.accuracy is not None else "",
+            "epi_time": epi_result.total_runtime_s if epi_result is not None else "",
+            "epi_gao_mean_bound": epi_gao_mean.value if epi_gao_mean.value is not None else "",
+            "epi_gao_ramp_bound": epi_gao_ramp.value if epi_gao_ramp.value is not None else "",
+            "epi_gao_mean_status": epi_gao_mean.status,
+            "epi_gao_ramp_status": epi_gao_ramp.status,
+            "epi_gao_ramp_uncapped": epi_gao_ramp.uncapped_value if epi_gao_ramp.uncapped_value is not None else "",
             "test_mean_loss": "",
             "test_tail_frequency": test_tail,
             "test_ramp_mean": test_ramp,
@@ -1043,7 +1144,7 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             "pafo_beats_dualcore_accuracy": bool(test_acc != "" and dual_acc != "" and float(test_acc) >= float(dual_acc)),
             "pafo_beats_mro_accuracy": bool(test_acc != "" and mro_acc != "" and float(test_acc) >= float(mro_acc)),
             "certificate_compute_time": time.perf_counter() - start,
-            "warnings": "; ".join(filter(None, [warnings, drlr_warning, *gao_mean.warnings, *gao_ramp.warnings, *drlr_gao_mean.warnings, *drlr_gao_ramp.warnings])),
+            "warnings": "; ".join(filter(None, [warnings, drlr_warning, epi_warning, *gao_mean.warnings, *gao_ramp.warnings, *drlr_gao_mean.warnings, *drlr_gao_ramp.warnings, *epi_gao_mean.warnings, *epi_gao_ramp.warnings])),
             "deviations": "; ".join(deviations),
         }
         class_support = _classification_support_with_label_cost(data, kappa)
@@ -1085,6 +1186,17 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             },
             "drlr_gao_mean_certificate": drlr_gao_mean.to_dict(),
             "drlr_gao_ramp_certificate": drlr_gao_ramp.to_dict(),
+            "epi_fit": None if epi_result is None else {
+                "lambda": epi_result.lam,
+                "robust_objective_upper": epi_result.robust_objective_upper,
+                "dual_lower_bound_cheap": epi_result.dual_lower_bound_cheap,
+                "empirical_gap_bound": epi_result.empirical_gap_bound,
+                "generic_rate_bound": epi_result.generic_rate_bound,
+                "status": epi_result.status,
+                "diagnostics": epi_result.diagnostics,
+            },
+            "epi_gao_mean_certificate": epi_gao_mean.to_dict(),
+            "epi_gao_ramp_certificate": epi_gao_ramp.to_dict(),
         })
     csv_path = output_dir / "certificate_results.csv"
     with csv_path.open("w", newline="") as f:
@@ -1096,6 +1208,7 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
         for record in json_records:
             f.write(json.dumps(record, sort_keys=True) + "\n")
     write_upstream_audit(Path("external_references/DRLR_NIPS2019_exp"), output_dir)
+    write_epi_upstream_audit(Path("external_references/Incremental_DRSVM"), output_dir)
     with (output_dir / "drlr_outer_interval_trace.jsonl").open("w", encoding="utf-8") as f:
         for record in json_records:
             row = record["row"]
@@ -1120,6 +1233,33 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
         "adaptive_empirical_claims_paper_theorem": False,
         "objective_parity_with_pafo": model_key == "logistic",
     }, indent=2, sort_keys=True), encoding="utf-8")
+    with (output_dir / "epi_drsvm_epoch_trace.jsonl").open("w", encoding="utf-8") as f:
+        for record in json_records:
+            row = record["row"]
+            diag = ((record.get("epi_fit") or {}).get("diagnostics") or {})
+            for trace in diag.get("epoch_trace", []) or []:
+                payload = {"rho": row.get("rho"), **trace}
+                f.write(json.dumps(payload, sort_keys=True) + "\n")
+    (output_dir / "epi_drsvm_prox_trace.jsonl").write_text("", encoding="utf-8")
+    (output_dir / "epi_drsvm_dual_certificate.json").write_text(json.dumps([
+        {
+            "rho": row.get("rho"),
+            "cheap_dual_lower_bound": row.get("epi_objective_lower"),
+            "empirical_gap_bound": row.get("epi_empirical_gap_bound"),
+            "a_posteriori_empirical_gap_valid": row.get("epi_a_posteriori_empirical_gap_valid"),
+        }
+        for row in rows
+    ], indent=2, sort_keys=True), encoding="utf-8")
+    (output_dir / "epi_drsvm_theorem_assumption_audit.json").write_text(json.dumps({
+        "paper": "Li, Chen, So, NeurIPS 2020",
+        "mode": "EPI-ISG-L2-THEOREM",
+        "batch_size": 1,
+        "cyclic_fixed_order": True,
+        "generic_schedule": "alpha_k = gamma / (N sqrt(k))",
+        "paper_linear_rate_valid": False,
+        "linear_rate_failure_reason": "BLR/strict-optimum and sharpness constants not certified",
+        "objective_parity_with_pafo": model_key == "svm",
+    }, indent=2, sort_keys=True), encoding="utf-8")
     bounds_long = output_dir / "certificate_bounds_long.csv"
     with bounds_long.open("w", newline="") as f:
         fieldnames = ["rho", "method", "subject", "quantity", "value", "status", "valid"]
@@ -1132,6 +1272,10 @@ def _run_certificate_classification_experiment(cfg: dict[str, Any], rho_override
             writer.writerow({"rho": row["rho"], "method": "DRLR-LPADMM", "subject": "drlr_lpadmm_model", "quantity": "empirical_objective_gap", "value": row.get("drlr_certified_full_gap", ""), "status": row.get("drlr_status", ""), "valid": row.get("drlr_full_empirical_gap_certificate_valid", "")})
             writer.writerow({"rho": row["rho"], "method": "Gao", "subject": "drlr_lpadmm_model", "quantity": "mean_loss", "value": row.get("drlr_gao_mean_bound", ""), "status": row.get("drlr_gao_mean_status", ""), "valid": row.get("drlr_valid", "")})
             writer.writerow({"rho": row["rho"], "method": "Gao", "subject": "drlr_lpadmm_model", "quantity": "ramp_tail", "value": row.get("drlr_gao_ramp_bound", ""), "status": row.get("drlr_gao_ramp_status", ""), "valid": row.get("drlr_valid", "")})
+            writer.writerow({"rho": row["rho"], "method": "EPI-DRSVM", "subject": "epi_drsvm_model", "quantity": "generic_rate_bound", "value": row.get("epi_generic_rate_bound", ""), "status": row.get("epi_status", ""), "valid": row.get("epi_paper_generic_rate_valid", "")})
+            writer.writerow({"rho": row["rho"], "method": "EPI-DRSVM", "subject": "epi_drsvm_model", "quantity": "empirical_objective_gap", "value": row.get("epi_empirical_gap_bound", ""), "status": row.get("epi_status", ""), "valid": row.get("epi_a_posteriori_empirical_gap_valid", "")})
+            writer.writerow({"rho": row["rho"], "method": "Gao", "subject": "epi_drsvm_model", "quantity": "mean_loss", "value": row.get("epi_gao_mean_bound", ""), "status": row.get("epi_gao_mean_status", ""), "valid": row.get("epi_valid", "")})
+            writer.writerow({"rho": row["rho"], "method": "Gao", "subject": "epi_drsvm_model", "quantity": "ramp_tail", "value": row.get("epi_gao_ramp_bound", ""), "status": row.get("epi_gao_ramp_status", ""), "valid": row.get("epi_valid", "")})
     print(f"Wrote certificate CSV: {csv_path}")
     print(f"Wrote certificate JSONL: {jsonl_path}")
     return rows

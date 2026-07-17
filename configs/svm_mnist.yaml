@@ -29,6 +29,7 @@ methods:
 - p2l_cvxpy
 - MRO-CVX-same-rho
 - full_bundle
+- EPI-IPPA-L2
 - pafo
 hyperparameters:
   coreset_ratio: 0.15
@@ -55,6 +56,24 @@ hyperparameters:
     predicted_reduction_tolerance: 1.0e-03
     max_bundle_cuts: 32
     bundle_memory_policy: centre_plus_recent
+  epi_drsvm:
+    method: ippa
+    initial_step: 0.02
+    step_decay: 0.98
+    max_epochs: 3
+    min_step: 1.0e-05
+    batch_size: 1
+    fixed_order_seed: 15
+    tie_tolerance: 1.0e-10
+    objective_check_every: 1
+    relative_objective_tolerance: 1.0e-06
+    stationarity_tolerance: 1.0e-05
+    prox_primal_tolerance: 1.0e-06
+    prox_kkt_tolerance: 1.0e-05
+    root_tolerance: 1.0e-08
+    warm_start_radius_grid: false
+    initial_lambda: 1.0
+    max_prox_dual_iterations: 8
   tau: 0.7
   stop_rule: max
   p2l_add_batch: 512
@@ -129,6 +148,17 @@ certificate_track:
       master_max_iterations: 2000
       gap_negative_tolerance: 1.0e-06
       predicted_reduction_tolerance: 1.0e-07
+    epi_drsvm:
+      method: isg
+      epoch_budget: 4
+      gamma: null
+      optimize_gamma_from_bound: true
+      fixed_order_seed: 15
+      tie_tolerance: 1.0e-10
+      compute_cheap_dual: true
+      compute_tight_dual: false
+      dual_solver: CLARABEL
+      dual_feasibility_tolerance: 1.0e-08
     oracle_safe_prefix:
       correction_residual_fraction: 0.01
   rho_hyperparameters:

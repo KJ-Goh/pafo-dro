@@ -49,6 +49,13 @@ RESULT_COLUMNS = [
     "drlr_beta_solves", "drlr_primal_residual", "drlr_dual_residual",
     "drlr_beta_kkt_residual", "drlr_objective_parity_with_pafo",
     "drlr_paper_native_inner_theorem_valid", "drlr_full_empirical_gap_certificate_valid",
+    "epi_status", "epi_valid", "epi_lambda", "epi_objective_lower",
+    "epi_empirical_gap_bound", "epi_generic_rate_bound", "epi_best_epoch",
+    "epi_epochs_completed", "epi_sample_updates", "epi_full_objective_evaluations",
+    "epi_soc_projections", "epi_proximal_updates", "epi_maximum_prox_kkt_residual",
+    "epi_maximum_feasibility_residual", "epi_subgradient_bound_L",
+    "epi_paper_generic_rate_valid", "epi_paper_linear_rate_valid",
+    "epi_a_posteriori_empirical_gap_valid", "epi_objective_parity_with_pafo",
 ]
 
 
