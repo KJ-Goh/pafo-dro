@@ -102,6 +102,7 @@ methods:
 - dualcore_cvxpy
 - p2l_cvxpy
 - MRO-CVX-same-rho
+- full_bundle
 - pafo
 hyperparameters:
   coreset_ratio: 0.15
@@ -121,6 +122,13 @@ hyperparameters:
     deterministic_kmeans: true
     exact_if_full: true
     include_clustering_time_in_total: true
+  full_bundle:
+    target_fraction: 0.001
+    max_bundle_iterations: 35
+    master_max_iterations: 800
+    predicted_reduction_tolerance: 1.0e-03
+    max_bundle_cuts: 32
+    bundle_memory_policy: centre_plus_recent
   tau_score: 0.04
   score_mode: huber_loss
   pafo_variant: selected_prefix_preferent

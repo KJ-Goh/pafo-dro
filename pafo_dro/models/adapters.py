@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from pafo_dro.baselines import mro
+from pafo_dro.baselines import full_bundle, mro
 from pafo_dro.datasets import DatasetBundle, load_dataset
 from pafo_dro.kernels import load_kernel
 
@@ -96,6 +96,9 @@ def _common_row(model: str, method: str, rho: float, data: DatasetBundle, stats:
         "background_only_size": int(_stats_value(stats, "background_only_size", default=0)),
         "effective_size": int(_stats_value(stats, "effective_size", default=0)),
         "effective_ratio": float(_stats_value(stats, "effective_ratio", default=0.0)),
+        "full_bundle_status": str(_stats_value(stats, "full_bundle_status", default="")),
+        "full_bundle_target": float(_stats_value(stats, "full_bundle_target", default=np.nan)),
+        "full_bundle_selected_size": int(_stats_value(stats, "full_bundle_selected_size", default=0)),
     }
     trace_rows = _stats_value(stats, "adaptive_trace", default=[])
     if trace_rows:
@@ -193,6 +196,12 @@ def _correction_optimizer_kwargs(hp: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _full_bundle_config(hp: dict[str, Any]) -> dict[str, Any]:
+    cfg = dict(hp.get("proximal_bundle", {}) or {})
+    cfg.update(hp.get("full_bundle", {}) or {})
+    return cfg
+
+
 def _is_selected_prefix_preferent(hp: dict[str, Any]) -> bool:
     return str(hp.get("pafo_variant", "")).lower() == "selected_prefix_preferent"
 
@@ -203,6 +212,10 @@ def _is_oracle_safe_prefix(hp: dict[str, Any]) -> bool:
 
 def _is_mro_method(method: str) -> bool:
     return str(method).lower().replace("_", "-") in {"mro-cvxpy", "mro-cvx-same-rho"}
+
+
+def _is_full_bundle_method(method: str) -> bool:
+    return str(method).lower().replace("_", "-") in {"full-bundle", "full-proximal-bundle"}
 
 
 def _mro_k_from_config(data: DatasetBundle, hp: dict[str, Any]) -> tuple[int, float]:
@@ -545,6 +558,19 @@ class SVMAdapter(BaseModelAdapter):
                 stats.slack_time += calibration_time
             return self._row(method, rho, data, w, lam, obj, stats, T)
 
+        if _is_full_bundle_method(method):
+            result = full_bundle.solve_svm_full_bundle(
+                data.X_train,
+                data.y_train,
+                rho=float(rho),
+                kappa=float(kappa),
+                config=_full_bundle_config(hp),
+                svm_module=self.module,
+            )
+            theta = result.theta
+            row = self._row("full_bundle", rho, data, theta[:data.d], float(theta[data.d]), result.objective, result.stats, np.arange(data.n_train), kappa)
+            return row
+
         if _is_mro_method(method):
             k, k_ratio = _mro_k_from_config(data, hp)
             A = mro.signed_feature_representation(data.X_train, data.y_train)
@@ -681,6 +707,19 @@ class LogisticAdapter(BaseModelAdapter):
                 **_correction_optimizer_kwargs(hp),
             )
             return self._row(method, rho, data, w, lam, obj, stats, T, kappa)
+
+        if _is_full_bundle_method(method):
+            result = full_bundle.solve_logistic_full_bundle(
+                data.X_train,
+                data.y_train,
+                rho=float(rho),
+                kappa=float(kappa),
+                config=_full_bundle_config(hp),
+                logistic_module=self.module,
+            )
+            theta = result.theta
+            row = self._row("full_bundle", rho, data, theta[:data.d], float(theta[data.d]), result.objective, result.stats, np.arange(data.n_train), kappa)
+            return row
 
         if _is_mro_method(method):
             k, k_ratio = _mro_k_from_config(data, hp)
@@ -843,6 +882,23 @@ class RegressionAdapter(BaseModelAdapter):
             )
             ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
             return self._row(method, rho, data, beta, bias, obj, stats, T, ev)
+
+        if _is_full_bundle_method(method):
+            kind = "huber" if self.key == "huber_regression" else "epsilon"
+            result = full_bundle.solve_regression_full_bundle(
+                X=data.X_train,
+                y=data.y_train,
+                rho=float(rho),
+                delta=float(delta),
+                l2=float(l2),
+                config=_full_bundle_config(hp),
+                module=self.module,
+                kind=kind,
+            )
+            beta = np.asarray(result.theta[:-1], dtype=np.float64)
+            bias = float(result.theta[-1])
+            ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
+            return self._row("full_bundle", rho, data, beta, bias, result.objective, result.stats, np.arange(data.n_train), ev)
 
         if _is_mro_method(method):
             k, k_ratio = _mro_k_from_config(data, hp)

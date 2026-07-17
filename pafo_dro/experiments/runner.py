@@ -43,6 +43,7 @@ RESULT_COLUMNS = [
     "mro_objective_clustered", "mro_objective_full_train",
     "mro_epsilon_base_ek", "mro_epsilon_cert", "mro_rho_cert",
     "mro_certificate_status", "mro_constants_provenance", "mro_ek_regime",
+    "full_bundle_status", "full_bundle_target", "full_bundle_selected_size",
 ]
 
 
