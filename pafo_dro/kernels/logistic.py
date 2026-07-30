@@ -223,6 +223,7 @@ def solve_full_cvxpy(
     verbose: bool = False,
     w_radius: float | None = None,
     lambda_cap: float | None = None,
+    joint_radius: float | None = None,
 ) -> tuple[np.ndarray, float, float, TimerStats]:
     N, d = X.shape
     stats = TimerStats()
@@ -242,6 +243,8 @@ def solve_full_cvxpy(
         constraints.append(cp.norm(w, 2) <= float(w_radius))
     if lambda_cap is not None:
         constraints.append(lam <= float(lambda_cap))
+    if joint_radius is not None:
+        constraints.append(cp.norm(cp.hstack([w, lam]), 2) <= float(joint_radius))
     prob = cp.Problem(cp.Minimize(rho * lam + cp.sum(s) / N), constraints)
 
     ts = time.perf_counter()
@@ -267,6 +270,7 @@ def solve_weighted_cvxpy(
     verbose: bool = False,
     w_radius: float | None = None,
     lambda_cap: float | None = None,
+    joint_radius: float | None = None,
 ) -> tuple[np.ndarray, float, float, TimerStats]:
     M, d = X.shape
     stats = TimerStats()
@@ -289,6 +293,8 @@ def solve_weighted_cvxpy(
         constraints.append(cp.norm(w, 2) <= float(w_radius))
     if lambda_cap is not None:
         constraints.append(lam <= float(lambda_cap))
+    if joint_radius is not None:
+        constraints.append(cp.norm(cp.hstack([w, lam]), 2) <= float(joint_radius))
     prob = cp.Problem(cp.Minimize(rho * lam + weights @ s), constraints)
 
     ts = time.perf_counter()
@@ -496,8 +502,57 @@ def logistic_per_sample_loss_subgradients(
     return np.column_stack([gw, glam])
 
 
-def logistic_project_theta(theta: np.ndarray, d: int) -> np.ndarray:
-    w, lam = soc_project(theta[:d], float(theta[d]))
+def domain_project(
+    w: np.ndarray,
+    lam: float,
+    w_radius: float | None = None,
+    lambda_cap: float | None = None,
+    joint_radius: float | None = None,
+) -> tuple[np.ndarray, float]:
+    w, lam = soc_project(np.asarray(w, dtype=np.float64), float(lam))
+    r = float(np.linalg.norm(w))
+    B = float(w_radius) if w_radius is not None else float("inf")
+    L = float(lambda_cap) if lambda_cap is not None else float("inf")
+    if B <= 0.0 or L < 0.0:
+        raise ValueError("classification domain caps must be positive")
+    if np.isfinite(B) or np.isfinite(L):
+        upper_s = min(B, L)
+        candidates: list[tuple[float, float]] = []
+        candidates.append((min(max(r, 0.0), upper_s), min(max(lam, min(max(r, 0.0), upper_s)), L)))
+        s_diag = min(max(0.5 * (r + lam), 0.0), upper_s)
+        candidates.append((s_diag, s_diag))
+        if np.isfinite(B) and B <= L:
+            candidates.append((B, min(max(lam, B), L)))
+        if np.isfinite(L):
+            candidates.append((min(max(r, 0.0), upper_s), L))
+        candidates.append((0.0, min(max(lam, 0.0), L)))
+        candidates.extend([(0.0, 0.0), (upper_s, upper_s)])
+        s, t = min(candidates, key=lambda st: (st[0] - r) ** 2 + (st[1] - lam) ** 2)
+        if r > 0.0:
+            w = w * (s / r)
+        else:
+            w = np.zeros_like(w)
+        lam = float(t)
+    if joint_radius is not None:
+        radius = float(joint_radius)
+        if radius <= 0.0:
+            raise ValueError("joint_radius must be positive.")
+        norm = float(np.sqrt(np.dot(w, w) + lam * lam))
+        if norm > radius:
+            scale = radius / norm
+            w = w * scale
+            lam = lam * scale
+    return w, lam
+
+
+def logistic_project_theta(
+    theta: np.ndarray,
+    d: int,
+    w_radius: float | None = None,
+    lambda_cap: float | None = None,
+    joint_radius: float | None = None,
+) -> np.ndarray:
+    w, lam = domain_project(theta[:d], float(theta[d]), w_radius, lambda_cap, joint_radius)
     return np.concatenate([w, np.array([lam], dtype=np.float64)])
 
 
@@ -509,11 +564,14 @@ def projected_minibatch_step(
     kappa: float,
     rho: float,
     eta: float,
+    w_radius: float | None = None,
+    lambda_cap: float | None = None,
+    joint_radius: float | None = None,
 ) -> tuple[np.ndarray, float]:
     gw, glam = logistic_minibatch_grad(Xb, yb, w, lam, kappa, rho)
     w_new = w - eta * gw
     lam_new = lam - eta * glam
-    return soc_project(w_new, lam_new)
+    return domain_project(w_new, lam_new, w_radius, lambda_cap, joint_radius)
 
 
 def _golden_section_minimize_1d(f, lo: float, hi: float, tol: float = 1e-5, max_iter: int = 80) -> tuple[float, float]:
@@ -862,6 +920,9 @@ def p2l_projected_trust_region_logistic(
     oracle_safe_invariant_tolerance: float = 1e-9,
     correction_optimizer: str = "projected_subgradient",
     proximal_bundle_config: dict | None = None,
+    w_radius: float | None = None,
+    lambda_cap: float | None = None,
+    joint_radius: float | None = None,
     seed: int = 0,
 ) -> tuple[np.ndarray, float, np.ndarray, float, TimerStats]:
     rng = np.random.default_rng(seed)
@@ -879,7 +940,7 @@ def p2l_projected_trust_region_logistic(
         w = _fit_standard_logistic_direction(X, y, steps=int(warm_start_steps), lr=float(warm_start_lr), l2=1e-3)
         stats.active_time += time.perf_counter() - ts
         lam = max(float(np.linalg.norm(w)), 1.0)
-        w, lam = soc_project(w, lam)
+        w, lam = domain_project(w, lam, w_radius, lambda_cap, joint_radius)
     else:
         w = np.zeros(d, dtype=np.float64)
         lam = 1.0
@@ -975,7 +1036,7 @@ def p2l_projected_trust_region_logistic(
         return loss_grads, g_T_loss, p, H
 
     def bundle_mean_loss_components(theta_eval: np.ndarray, idx: np.ndarray) -> tuple[float, np.ndarray]:
-        theta_eval = logistic_project_theta(theta_eval, d)
+        theta_eval = logistic_project_theta(theta_eval, d, w_radius, lambda_cap, joint_radius)
         w_eval = theta_eval[:d]
         lam_eval = float(theta_eval[d])
         losses = logistic_dro_slack_all(X[idx], y[idx], w_eval, lam_eval, kappa)
@@ -983,7 +1044,7 @@ def p2l_projected_trust_region_logistic(
         return float(np.mean(losses)), np.mean(loss_grads, axis=0)
 
     def bundle_selected_objective(theta_eval: np.ndarray, idx: np.ndarray) -> SelectedObjectiveEvaluation:
-        theta_eval = logistic_project_theta(theta_eval, d)
+        theta_eval = logistic_project_theta(theta_eval, d, w_radius, lambda_cap, joint_radius)
         mean_loss, mean_loss_grad = bundle_mean_loss_components(theta_eval, idx)
         reg_grad = np.zeros(d + 1, dtype=np.float64)
         reg_grad[-1] = float(rho)
@@ -999,7 +1060,7 @@ def p2l_projected_trust_region_logistic(
         )
 
     def bundle_oracle_residual(theta_eval: np.ndarray, idx: np.ndarray) -> float:
-        theta_eval = logistic_project_theta(theta_eval, d)
+        theta_eval = logistic_project_theta(theta_eval, d, w_radius, lambda_cap, joint_radius)
         loss_grads = logistic_per_sample_loss_subgradients(X[idx], y[idx], theta_eval[:d], float(theta_eval[d]), kappa)
         g_T_loss = np.mean(loss_grads, axis=0)
         g_r = np.zeros(d + 1, dtype=np.float64)
@@ -1010,7 +1071,7 @@ def p2l_projected_trust_region_logistic(
         dimension=d + 1,
         evaluate_selected_objective_fn=bundle_selected_objective,
         evaluate_mean_loss_components_fn=bundle_mean_loss_components,
-        project_fn=lambda z: logistic_project_theta(z, d),
+        project_fn=lambda z: logistic_project_theta(z, d, w_radius, lambda_cap, joint_radius),
         oracle_residual_fn=bundle_oracle_residual,
     )
 
@@ -1062,7 +1123,7 @@ def p2l_projected_trust_region_logistic(
                 theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
                 grad = np.concatenate([gw_full, np.array([glam_full], dtype=np.float64)])
                 eta_check = float(eta0) / math.sqrt(step_counter + 1.0)
-                residual = projected_gradient_residual(theta, grad, eta_check, lambda z: logistic_project_theta(z, d))
+                residual = projected_gradient_residual(theta, grad, eta_check, lambda z: logistic_project_theta(z, d, w_radius, lambda_cap, joint_radius))
                 residual_pre = float(residual)
                 if use_adaptive_shock:
                     current_shock_fraction = adaptive_shock_fraction(residual, G_l, adaptive_c_sigma, adaptive_s_min, adaptive_s_max)
@@ -1084,7 +1145,7 @@ def p2l_projected_trust_region_logistic(
                     outer_iter=stats.outer_iters,
                 )
                 bundle_state = correction.bundle_state
-                theta_new = logistic_project_theta(correction.theta, d)
+                theta_new = logistic_project_theta(correction.theta, d, w_radius, lambda_cap, joint_radius)
                 w = theta_new[:d].copy()
                 lam = float(theta_new[d])
                 steps_done = int(correction.bundle_iterations)
@@ -1130,7 +1191,7 @@ def p2l_projected_trust_region_logistic(
                         theta = np.concatenate([w, np.array([lam], dtype=np.float64)])
                         grad = np.concatenate([gw_full, np.array([glam_full], dtype=np.float64)])
                         eta_check = float(eta0) / math.sqrt(step_counter + 1.0)
-                        residual = projected_gradient_residual(theta, grad, eta_check, lambda z: logistic_project_theta(z, d))
+                        residual = projected_gradient_residual(theta, grad, eta_check, lambda z: logistic_project_theta(z, d, w_radius, lambda_cap, joint_radius))
                     if (residual <= correction_epsilon if use_oracle_safe_prefix else residual <= gate_threshold):
                         break
                     if steps_done >= max_steps:
@@ -1141,7 +1202,7 @@ def p2l_projected_trust_region_logistic(
                     eta = float(eta0) / math.sqrt(step_counter + 1.0)
                     step_counter += 1
                     steps_done += 1
-                    w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta)
+                    w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta, w_radius, lambda_cap, joint_radius)
                 stats.solve_time += time.perf_counter() - ts
                 stats.solve_calls += 1
             if use_oracle_safe_prefix:
@@ -1374,7 +1435,7 @@ def p2l_projected_trust_region_logistic(
                 idx = T_next[pick]
                 eta = float(eta0) / math.sqrt(step_counter + 1.0)
                 step_counter += 1
-                w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta)
+                w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta, w_radius, lambda_cap, joint_radius)
             stats.solve_time += time.perf_counter() - ts
 
         obj_after = logistic_dro_objective(X[T_next], y[T_next], w, lam, kappa, rho)
@@ -1400,7 +1461,7 @@ def p2l_projected_trust_region_logistic(
             pick = rng.integers(0, M, size=size)
             idx = T_idx[pick]
             eta = float(final_polish_eta0) / math.sqrt(t + 1.0)
-            w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta)
+            w, lam = projected_minibatch_step(w, lam, X[idx], y[idx], kappa, rho, eta, w_radius, lambda_cap, joint_radius)
         stats.polish_time = time.perf_counter() - ts
         stats.solve_time += stats.polish_time
 

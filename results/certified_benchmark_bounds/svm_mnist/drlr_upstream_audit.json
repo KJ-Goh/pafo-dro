@@ -1,0 +1,17 @@
+{
+  "clean_room_reimplementation": true,
+  "implementation_language": "Python",
+  "objective_parity_requirements": {
+    "feature_transport_norm": "l2",
+    "intercept_convention": "no intercept",
+    "label_transport_cost": 0.5,
+    "parameter_dual_norm": "l2"
+  },
+  "paper": "Li, Huang, So, NeurIPS 2019",
+  "upstream_commit_sha": "fd3b0e538754beca8703b8ffccb2703bb2081660",
+  "upstream_language": "MATLAB",
+  "upstream_license_status": "no explicit license file found",
+  "upstream_native_theorem_valid": false,
+  "upstream_repository": "gerrili1996/DRLR_NIPS2019_exp",
+  "upstream_role_empirical": "primary behavioural reference"
+}

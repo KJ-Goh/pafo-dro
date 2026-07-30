@@ -373,7 +373,9 @@ def _certificate_domain_kwargs(cfg: dict[str, Any]) -> dict[str, float]:
     if not cert_cfg:
         return {}
     out: dict[str, float] = {}
-    if cert_cfg.get("parameter_radius") not in (None, ""):
+    if cert_cfg.get("w_radius") not in (None, ""):
+        out["w_radius"] = float(cert_cfg["w_radius"])
+    elif cert_cfg.get("parameter_radius") not in (None, ""):
         out["w_radius"] = float(cert_cfg["parameter_radius"])
     if cert_cfg.get("lambda_cap") not in (None, ""):
         out["lambda_cap"] = float(cert_cfg["lambda_cap"])
@@ -690,6 +692,8 @@ class SVMAdapter(BaseModelAdapter):
                 eta_grow=hp.get("eta_grow", 1.0),
                 J_max=hp.get("J_max", hp.get("proj_K_inner", hp.get("K_inner", 30))),
                 residual_check_every=hp.get("residual_check_every", 5),
+                w_radius=domain_kwargs.get("w_radius"),
+                lambda_cap=domain_kwargs.get("lambda_cap"),
                 eval_full_objective=True,
                 **_residual_budget_kwargs(hp),
                 **_correction_optimizer_kwargs(hp),
@@ -858,6 +862,8 @@ class LogisticAdapter(BaseModelAdapter):
                 eta_grow=hp.get("eta_grow", 1.0),
                 J_max=hp.get("J_max", hp.get("K_inner", 30)),
                 residual_check_every=hp.get("residual_check_every", 5),
+                w_radius=domain_kwargs.get("w_radius"),
+                lambda_cap=domain_kwargs.get("lambda_cap"),
                 **_residual_budget_kwargs(hp),
                 **_correction_optimizer_kwargs(hp),
             )
@@ -960,6 +966,9 @@ class RegressionAdapter(BaseModelAdapter):
         seed = cfg["experiment"].get("seed", 0)
         delta = cfg["model"].get("delta", cfg["model"].get("epsilon", 1.0))
         l2 = cfg["model"].get("l2", 1e-8)
+        cert_cfg = cfg.get("certificate_track", {}) or {}
+        theta_radius_value = cert_cfg.get("theta_radius", cert_cfg.get("parameter_radius")) if cfg.get("_track") == "clean_certificate" else None
+        theta_radius = None if theta_radius_value in (None, "") else float(theta_radius_value)
 
         if _is_drlr_method(method):
             return _not_applicable_drlr_row(self, data, rho)
@@ -969,6 +978,7 @@ class RegressionAdapter(BaseModelAdapter):
         if method == "full_cvxpy":
             beta, bias, obj, stats = self.module.full_robust_regression_cvxpy(
                 data.X_train, data.y_train, rho, delta, l2=l2, solver_preference=solver,
+                theta_radius=theta_radius,
             )
             ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
             return self._row(method, rho, data, beta, bias, obj, stats, np.arange(data.n_train), ev)
@@ -979,6 +989,7 @@ class RegressionAdapter(BaseModelAdapter):
                 coreset_ratio=hp.get("coreset_ratio", 0.10),
                 coreset_kind=self.dualcore_kind,
                 seed=seed, l2=l2, solver_preference=solver, theta_anchor=None,
+                theta_radius=theta_radius,
             )
             ev = self.module.evaluate_regression(data.X_train, data.y_train, data.X_test, data.y_test, beta, bias, data.y_scaler, delta=delta)
             return self._row(method, rho, data, beta, bias, obj, stats, C, ev)
@@ -1062,6 +1073,7 @@ class RegressionAdapter(BaseModelAdapter):
                 eta_grow=hp.get("eta_grow", 1.0),
                 J_max=hp.get("J_max", hp.get("K_inner", 30)),
                 residual_check_every=hp.get("residual_check_every", 1),
+                theta_radius=theta_radius,
                 debug_print=hp.get("debug_print", False),
                 **_residual_budget_kwargs(hp),
                 **_correction_optimizer_kwargs(hp),
@@ -1096,10 +1108,12 @@ class RegressionAdapter(BaseModelAdapter):
             if self.key == "eps_regression":
                 beta, bias, clustered_obj, solve_time, used_solver, status = mro.solve_mro_epsilon_regression_cvxpy(
                     Xbar, ybar, cluster.weights, rho, delta, solver_preference=solver, ridge_gamma=l2,
+                    theta_radius=theta_radius,
                 )
             else:
                 beta, bias, clustered_obj, solve_time, used_solver, status = mro.solve_mro_huber_regression_cvxpy(
                     Xbar, ybar, cluster.weights, rho, delta, solver_preference=solver, ridge_gamma=l2,
+                    theta_radius=theta_radius,
                 )
             stats = mro.MROStats()
             _finalize_mro_stats(stats, cluster, k_ratio, solve_time, used_solver, status, cert_fields)

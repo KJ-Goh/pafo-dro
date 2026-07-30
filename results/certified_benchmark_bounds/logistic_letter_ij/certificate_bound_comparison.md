@@ -1,13 +1,45 @@
-# DRLR-LPADMM certificate comparison
+# Certificate bound comparison
 
-Clean theorem-valid logistic track. DRLR native paper status refers only to the fixed-penalty averaged inner LP-ADMM run; population bounds are Gao bounds applied to the returned DRLR model.
+Lower is better within each panel. Each row is a marginal certificate, not a simultaneous statement over all rho values.
 
-| rho | pafo_bound | gao_mean_bound | gao_ramp_bound | drlr_objective_lower | drlr_objective_upper | drlr_certified_full_gap | drlr_full_empirical_gap_certificate_valid | drlr_paper_native_inner_theorem_valid | drlr_gao_mean_bound | drlr_gao_ramp_bound | drlr_test_accuracy | drlr_time |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.0001 | 0.407181 | 749.881 | 1 | 0 | 0.561852 | 0.561852 | True | True | 749.88 | 1 | 0.929712 | 0.377133 |
-| 0.000316228 | 0.399452 | 749.881 | 1 | 0 | 0.561852 | 0.561852 | True | True | 749.88 | 1 | 0.929712 | 0.375063 |
-| 0.001 | 0.403318 | 749.881 | 1 | 0 | 0.561852 | 0.561852 | True | True | 749.88 | 1 | 0.929712 | 0.371254 |
-| 0.00316228 | 0.401386 | 749.885 | 1 | 0 | 0.561852 | 0.561852 | True | True | 749.88 | 1 | 0.929712 | 0.371596 |
-| 0.01 | 0.40525 | 749.912 | 1 | 0 | 0.561852 | 0.561852 | True | True | 749.88 | 1 | 0.929712 | 0.372511 |
-| 0.0316228 | 0.41104 | 749.982 | 1 | 0 | 0.587052 | 0.587052 | True | True | 749.902 | 1 | 0.926518 | 0.275747 |
-| 0.1 | 0.48089 | 750.187 | 1 | 0 | 0.667394 | 0.667394 | True | True | 750.143 | 1 | 0.900958 | 0.485807 |
+## Panel A: Tail probability
+
+Target: P(pafo_score(theta,Z)>tau). Values are capped probability bounds in [0,1]; uncapped Gao/MRO diagnostics are in the CSV.
+
+| rho | PAFO/P2L on PAFO model | Gao ramp on Full-CVXPy model | MRO ramp on MRO model |
+|---:|---:|---:|---:|
+| 0.0001 | 0.4072 | 1 |  |
+| 0.000316 | 0.3995 | 1 |  |
+| 0.001 | 0.4033 | 1 |  |
+| 0.00316 | 0.4014 | 1 |  |
+| 0.01 | 0.4053 | 1 |  |
+| 0.0316 | 0.411 | 1 |  |
+| 0.1 | 0.4809 | 1 |  |
+
+## Panel B: Original task-loss mean
+
+Target: E[task loss]. PAFO is the deterministic conversion from its P2L tail event; Gao/MRO columns are original mean-loss bounds support-capped over the declared transformed support.
+
+| rho | PAFO converted mean on PAFO model | Gao task mean on Full-CVXPy model | MRO task mean on MRO model |
+|---:|---:|---:|---:|
+| 0.0001 | 3.712 | 37.4 |  |
+| 0.000316 | 3.595 | 36.33 |  |
+| 0.001 | 3.633 | 33.6 |  |
+| 0.00316 | 3.69 | 27.85 |  |
+| 0.01 | 3.356 | 21.28 |  |
+| 0.0316 | 2.851 | 13.18 |  |
+| 0.1 | 1.333 | 4.14 |  |
+
+## Panel C: PAFO active-score mean
+
+Target: E[pafo active score]. For regression this equals the task-loss panel; for classification it uses Gao's active-score family without the ramp factor.
+
+| rho | PAFO converted score mean | Gao score mean on Full-CVXPy model | MRO score mean on MRO model |
+|---:|---:|---:|---:|
+| 0.0001 | 3.712 | 37.4 |  |
+| 0.000316 | 3.595 | 36.33 |  |
+| 0.001 | 3.633 | 33.6 |  |
+| 0.00316 | 3.69 | 27.85 |  |
+| 0.01 | 3.356 | 21.28 |  |
+| 0.0316 | 2.851 | 13.18 |  |
+| 0.1 | 1.333 | 4.14 |  |

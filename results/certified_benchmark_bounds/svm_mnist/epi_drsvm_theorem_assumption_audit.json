@@ -1,0 +1,10 @@
+{
+  "batch_size": 1,
+  "cyclic_fixed_order": true,
+  "generic_schedule": "alpha_k = gamma / (N sqrt(k))",
+  "linear_rate_failure_reason": "BLR/strict-optimum and sharpness constants not certified",
+  "mode": "EPI-ISG-L2-THEOREM",
+  "objective_parity_with_pafo": true,
+  "paper": "Li, Chen, So, NeurIPS 2020",
+  "paper_linear_rate_valid": false
+}

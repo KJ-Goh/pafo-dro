@@ -1,0 +1,16 @@
+{
+  "clean_room_reimplementation": true,
+  "feature_transport_norm": "l2",
+  "implementation_language": "Python",
+  "objective_parity_with_pafo": true,
+  "paper": "Li, Chen, So, NeurIPS 2020",
+  "parameter_dual_norm": "l2",
+  "ridge_c": 0.0,
+  "upstream_commit_sha": "101c87b74b563ea6c68c13ca446c8f2ca1bc52f0",
+  "upstream_language": "MATLAB/C++ MEX",
+  "upstream_license_status": "no standard license identified; re-check at implementation time",
+  "upstream_linear_rate_instantiated": false,
+  "upstream_native_theorem_valid": false,
+  "upstream_repository": "gerrili1996/Incremental_DRSVM",
+  "upstream_role_empirical": "primary behavioural reference"
+}

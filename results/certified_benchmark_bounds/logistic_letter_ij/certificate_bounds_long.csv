@@ -1,43 +1,64 @@
-rho,method,subject,quantity,value,status,valid
-0.0001,PAFO,pafo_model,p2l_tail,0.4071809873465786,,True
-0.0001,Gao,full_cvxpy_model,mean_loss,749.880518422651,valid_nonvacuous,True
-0.0001,Gao,full_cvxpy_model,ramp_tail,1.0,valid_vacuous,True
-0.0001,DRLR-LPADMM,drlr_lpadmm_model,empirical_objective_gap,0.5618524670319973,valid_full_optimization_certificate,True
-0.0001,Gao,drlr_lpadmm_model,mean_loss,749.8797477833924,valid_nonvacuous,True
-0.0001,Gao,drlr_lpadmm_model,ramp_tail,1.0,valid_vacuous,True
-0.00031622776601683794,PAFO,pafo_model,p2l_tail,0.3994520609235922,,True
-0.00031622776601683794,Gao,full_cvxpy_model,mean_loss,749.8805599974428,valid_nonvacuous,True
-0.00031622776601683794,Gao,full_cvxpy_model,ramp_tail,1.0,valid_vacuous,True
-0.00031622776601683794,DRLR-LPADMM,drlr_lpadmm_model,empirical_objective_gap,0.5618524670319975,valid_full_optimization_certificate,True
-0.00031622776601683794,Gao,drlr_lpadmm_model,mean_loss,749.8797477833924,valid_nonvacuous,True
-0.00031622776601683794,Gao,drlr_lpadmm_model,ramp_tail,1.0,valid_vacuous,True
-0.001,PAFO,pafo_model,p2l_tail,0.40331825646661273,,True
-0.001,Gao,full_cvxpy_model,mean_loss,749.8809372944951,valid_nonvacuous,True
-0.001,Gao,full_cvxpy_model,ramp_tail,1.0,valid_vacuous,True
-0.001,DRLR-LPADMM,drlr_lpadmm_model,empirical_objective_gap,0.5618524670320477,valid_full_optimization_certificate,True
-0.001,Gao,drlr_lpadmm_model,mean_loss,749.8797477833925,valid_nonvacuous,True
-0.001,Gao,drlr_lpadmm_model,ramp_tail,1.0,valid_vacuous,True
-0.0031622776601683794,PAFO,pafo_model,p2l_tail,0.40138559323121575,,True
-0.0031622776601683794,Gao,full_cvxpy_model,mean_loss,749.8854494964606,valid_nonvacuous,True
-0.0031622776601683794,Gao,full_cvxpy_model,ramp_tail,1.0,valid_vacuous,True
-0.0031622776601683794,DRLR-LPADMM,drlr_lpadmm_model,empirical_objective_gap,0.5618524670320415,valid_full_optimization_certificate,True
-0.0031622776601683794,Gao,drlr_lpadmm_model,mean_loss,749.8797477833925,valid_nonvacuous,True
-0.0031622776601683794,Gao,drlr_lpadmm_model,ramp_tail,1.0,valid_vacuous,True
-0.01,PAFO,pafo_model,p2l_tail,0.40525005355036703,,True
-0.01,Gao,full_cvxpy_model,mean_loss,749.9122987098984,valid_nonvacuous,True
-0.01,Gao,full_cvxpy_model,ramp_tail,1.0,valid_vacuous,True
-0.01,DRLR-LPADMM,drlr_lpadmm_model,empirical_objective_gap,0.56185246703204,valid_full_optimization_certificate,True
-0.01,Gao,drlr_lpadmm_model,mean_loss,749.8797477833925,valid_nonvacuous,True
-0.01,Gao,drlr_lpadmm_model,ramp_tail,1.0,valid_vacuous,True
-0.03162277660168379,PAFO,pafo_model,p2l_tail,0.4110402762550852,,True
-0.03162277660168379,Gao,full_cvxpy_model,mean_loss,749.9823550258188,valid_nonvacuous,True
-0.03162277660168379,Gao,full_cvxpy_model,ramp_tail,1.0,valid_vacuous,True
-0.03162277660168379,DRLR-LPADMM,drlr_lpadmm_model,empirical_objective_gap,0.5870524114827763,valid_full_optimization_certificate,True
-0.03162277660168379,Gao,drlr_lpadmm_model,mean_loss,749.9021611783899,valid_nonvacuous,True
-0.03162277660168379,Gao,drlr_lpadmm_model,ramp_tail,1.0,valid_vacuous,True
-0.1,PAFO,pafo_model,p2l_tail,0.48088952514359234,,True
-0.1,Gao,full_cvxpy_model,mean_loss,750.1872476934254,valid_nonvacuous,True
-0.1,Gao,full_cvxpy_model,ramp_tail,1.0,valid_vacuous,True
-0.1,DRLR-LPADMM,drlr_lpadmm_model,empirical_objective_gap,0.667393914834482,valid_full_optimization_certificate,True
-0.1,Gao,drlr_lpadmm_model,mean_loss,750.1432277771675,valid_nonvacuous,True
-0.1,Gao,drlr_lpadmm_model,ramp_tail,1.0,valid_vacuous,True
+task,rho,method,subject_model,quantity_family,theorem_quantity,status,valid,confidence_failure,tau_cert,gamma_ramp,bound_raw,bound_capped,target_global_max,is_nontrivial,support_max_backend,source_tail_bound,radius,residual,failure_reason
+logistic,0.0001,PAFO,pafo_model,tail_probability,P(pafo_score>tau),valid_nonvacuous,True,0.050000000000000044,0.6684596480132863,0.1,0.4071809873465786,0.4071809873465786,1.0,True,probability_unit_interval,0.4071809873465786,,,
+logistic,0.0001,PAFO,pafo_model,mean_task_loss,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,3.7116162384876104,3.7116162384876104,8.14217940665244,True,exact_coordinate_box,0.4071809873465786,,,
+logistic,0.0001,PAFO,pafo_model,mean_active_score,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,3.7116162384876104,3.7116162384876104,8.14217940665244,True,exact_coordinate_box,0.4071809873465786,,,
+logistic,0.0001,Gao,full_cvxpy_model,tail_probability,ramp_tail_surrogate,valid_vacuous,True,0.050000000000000044,0.6684596480132863,0.1,12975.671340536082,1.0,1.0,False,probability_unit_interval,,4.7910665328564885,0.011214953271028037,
+logistic,0.0001,Gao,full_cvxpy_model,mean_task_loss,original_gao_mean_task_loss,valid_trivial_range_bound,True,0.050000000000000044,,,1219.071480155197,37.402526264835615,37.402526264835615,False,exact_coordinate_box,,4.7910665328564885,0.011214953271028037,
+logistic,0.0001,Gao,full_cvxpy_model,mean_active_score,gao_mean_pafo_active_score,valid_trivial_range_bound,True,0.050000000000000044,,,1297.772247618109,37.402526264835615,37.402526264835615,False,exact_coordinate_box,,4.7910665328564885,0.011214953271028037,
+logistic,0.0001,MRO,mro_theorem_radius_model,tail_probability,ramp_tail_surrogate,outside_theorem_scope,False,,0.6684596480132863,0.1,,,1.0,False,probability_unit_interval,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.0001,MRO,mro_theorem_radius_model,mean_task_loss,original_mro_mean_task_loss,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.0001,MRO,mro_theorem_radius_model,mean_active_score,original_mro_mean_active_score,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.00031622776601683794,PAFO,pafo_model,tail_probability,P(pafo_score>tau),valid_nonvacuous,True,0.050000000000000044,0.6684596480132863,0.1,0.3994520609235922,0.3994520609235922,1.0,True,probability_unit_interval,0.3994520609235922,,,
+logistic,0.00031622776601683794,PAFO,pafo_model,mean_task_loss,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,3.595208216574976,3.595208216574976,7.995367817656009,True,exact_coordinate_box,0.3994520609235922,,,
+logistic,0.00031622776601683794,PAFO,pafo_model,mean_active_score,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,3.595208216574976,3.595208216574976,7.995367817656009,True,exact_coordinate_box,0.3994520609235922,,,
+logistic,0.00031622776601683794,Gao,full_cvxpy_model,tail_probability,ramp_tail_surrogate,valid_vacuous,True,0.050000000000000044,0.6684596480132863,0.1,12461.366678887818,1.0,1.0,False,probability_unit_interval,,4.782384874313879,0.011214953271028037,
+logistic,0.00031622776601683794,Gao,full_cvxpy_model,mean_task_loss,original_gao_mean_task_loss,valid_trivial_range_bound,True,0.050000000000000044,,,1170.9521355074583,36.32587103384373,36.32587103384373,False,exact_coordinate_box,,4.782384874313879,0.011214953271028037,
+logistic,0.00031622776601683794,Gao,full_cvxpy_model,mean_active_score,gao_mean_pafo_active_score,valid_trivial_range_bound,True,0.050000000000000044,,,1246.3419185883665,36.32587103384373,36.32587103384373,False,exact_coordinate_box,,4.782384874313879,0.011214953271028037,
+logistic,0.00031622776601683794,MRO,mro_theorem_radius_model,tail_probability,ramp_tail_surrogate,outside_theorem_scope,False,,0.6684596480132863,0.1,,,1.0,False,probability_unit_interval,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.00031622776601683794,MRO,mro_theorem_radius_model,mean_task_loss,original_mro_mean_task_loss,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.00031622776601683794,MRO,mro_theorem_radius_model,mean_active_score,original_mro_mean_active_score,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.001,PAFO,pafo_model,tail_probability,P(pafo_score>tau),valid_nonvacuous,True,0.050000000000000044,0.6684596480132863,0.1,0.40331825646661273,0.40331825646661273,1.0,True,probability_unit_interval,0.40331825646661273,,,
+logistic,0.001,PAFO,pafo_model,mean_task_loss,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,3.632668553570519,3.632668553570519,8.018012657406041,True,exact_coordinate_box,0.40331825646661273,,,
+logistic,0.001,PAFO,pafo_model,mean_active_score,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,3.632668553570519,3.632668553570519,8.018012657406041,True,exact_coordinate_box,0.40331825646661273,,,
+logistic,0.001,Gao,full_cvxpy_model,tail_probability,ramp_tail_surrogate,valid_vacuous,True,0.050000000000000044,0.6684596480132863,0.1,11337.398293377442,1.0,1.0,False,probability_unit_interval,,4.762283753334739,0.011214953271028037,
+logistic,0.001,Gao,full_cvxpy_model,mean_task_loss,original_gao_mean_task_loss,valid_trivial_range_bound,True,0.050000000000000044,,,1066.9770283567104,33.60126804679255,33.60126804679255,False,exact_coordinate_box,,4.762283753334739,0.011214953271028037,
+logistic,0.001,Gao,full_cvxpy_model,mean_active_score,gao_mean_pafo_active_score,valid_trivial_range_bound,True,0.050000000000000044,,,1133.9468174570977,33.60126804679255,33.60126804679255,False,exact_coordinate_box,,4.762283753334739,0.011214953271028037,
+logistic,0.001,MRO,mro_theorem_radius_model,tail_probability,ramp_tail_surrogate,outside_theorem_scope,False,,0.6684596480132863,0.1,,,1.0,False,probability_unit_interval,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.001,MRO,mro_theorem_radius_model,mean_task_loss,original_mro_mean_task_loss,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.001,MRO,mro_theorem_radius_model,mean_active_score,original_mro_mean_active_score,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.0031622776601683794,PAFO,pafo_model,tail_probability,P(pafo_score>tau),valid_nonvacuous,True,0.050000000000000044,0.6684596480132863,0.1,0.40138559323121575,0.40138559323121575,1.0,True,probability_unit_interval,0.40138559323121575,,,
+logistic,0.0031622776601683794,PAFO,pafo_model,mean_task_loss,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,3.6904955479040504,3.6904955479040504,8.19746903662365,True,exact_coordinate_box,0.40138559323121575,,,
+logistic,0.0031622776601683794,PAFO,pafo_model,mean_active_score,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,3.6904955479040504,3.6904955479040504,8.19746903662365,True,exact_coordinate_box,0.40138559323121575,,,
+logistic,0.0031622776601683794,Gao,full_cvxpy_model,tail_probability,ramp_tail_surrogate,valid_vacuous,True,0.050000000000000044,0.6684596480132863,0.1,9270.2955981319,1.0,1.0,False,probability_unit_interval,,4.719430903031037,0.011214953271028037,
+logistic,0.0031622776601683794,Gao,full_cvxpy_model,mean_task_loss,original_gao_mean_task_loss,valid_trivial_range_bound,True,0.050000000000000044,,,876.1585712942032,27.854693393789148,27.854693393789148,False,exact_coordinate_box,,4.719430903031037,0.011214953271028037,
+logistic,0.0031622776601683794,Gao,full_cvxpy_model,mean_active_score,gao_mean_pafo_active_score,valid_trivial_range_bound,True,0.050000000000000044,,,927.2464872771113,27.854693393789148,27.854693393789148,False,exact_coordinate_box,,4.719430903031037,0.011214953271028037,
+logistic,0.0031622776601683794,MRO,mro_theorem_radius_model,tail_probability,ramp_tail_surrogate,outside_theorem_scope,False,,0.6684596480132863,0.1,,,1.0,False,probability_unit_interval,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.0031622776601683794,MRO,mro_theorem_radius_model,mean_task_loss,original_mro_mean_task_loss,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.0031622776601683794,MRO,mro_theorem_radius_model,mean_active_score,original_mro_mean_active_score,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.01,PAFO,pafo_model,tail_probability,P(pafo_score>tau),valid_nonvacuous,True,0.050000000000000044,0.6684596480132863,0.1,0.40525005355036703,0.40525005355036703,1.0,True,probability_unit_interval,0.40525005355036703,,,
+logistic,0.01,PAFO,pafo_model,mean_task_loss,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,3.3558706246109775,3.3558706246109775,7.299947918165194,True,exact_coordinate_box,0.40525005355036703,,,
+logistic,0.01,PAFO,pafo_model,mean_active_score,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,3.3558706246109775,3.3558706246109775,7.299947918165194,True,exact_coordinate_box,0.40525005355036703,,,
+logistic,0.01,Gao,full_cvxpy_model,tail_probability,ramp_tail_surrogate,valid_vacuous,True,0.050000000000000044,0.6684596480132863,0.1,7288.426092473192,1.0,1.0,False,probability_unit_interval,,4.667822122906412,0.011214953271028037,
+logistic,0.01,Gao,full_cvxpy_model,mean_task_loss,original_gao_mean_task_loss,valid_trivial_range_bound,True,0.050000000000000044,,,692.590422480573,21.281310640666213,21.281310640666213,False,exact_coordinate_box,,4.667822122906412,0.011214953271028037,
+logistic,0.01,Gao,full_cvxpy_model,mean_active_score,gao_mean_pafo_active_score,valid_trivial_range_bound,True,0.050000000000000044,,,729.087549783199,21.281310640666213,21.281310640666213,False,exact_coordinate_box,,4.667822122906412,0.011214953271028037,
+logistic,0.01,MRO,mro_theorem_radius_model,tail_probability,ramp_tail_surrogate,outside_theorem_scope,False,,0.6684596480132863,0.1,,,1.0,False,probability_unit_interval,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.01,MRO,mro_theorem_radius_model,mean_task_loss,original_mro_mean_task_loss,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.01,MRO,mro_theorem_radius_model,mean_active_score,original_mro_mean_active_score,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.03162277660168379,PAFO,pafo_model,tail_probability,P(pafo_score>tau),valid_nonvacuous,True,0.050000000000000044,0.6684596480132863,0.1,0.4110402762550852,0.4110402762550852,1.0,True,probability_unit_interval,0.4110402762550852,,,
+logistic,0.03162277660168379,PAFO,pafo_model,mean_task_loss,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,2.850777720381666,2.850777720381666,5.977715695257832,True,exact_coordinate_box,0.4110402762550852,,,
+logistic,0.03162277660168379,PAFO,pafo_model,mean_active_score,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,2.850777720381666,2.850777720381666,5.977715695257832,True,exact_coordinate_box,0.4110402762550852,,,
+logistic,0.03162277660168379,Gao,full_cvxpy_model,tail_probability,ramp_tail_surrogate,valid_vacuous,True,0.050000000000000044,0.6684596480132863,0.1,4644.6741851002325,1.0,1.0,False,probability_unit_interval,,4.568385307667896,0.011214953271028037,
+logistic,0.03162277660168379,Gao,full_cvxpy_model,mean_task_loss,original_gao_mean_task_loss,valid_trivial_range_bound,True,0.050000000000000044,,,443.2797405514795,13.179169126821515,13.179169126821515,False,exact_coordinate_box,,4.568385307667896,0.011214953271028037,
+logistic,0.03162277660168379,Gao,full_cvxpy_model,mean_active_score,gao_mean_pafo_active_score,valid_trivial_range_bound,True,0.050000000000000044,,,464.7866161814147,13.179169126821515,13.179169126821515,False,exact_coordinate_box,,4.568385307667896,0.011214953271028037,
+logistic,0.03162277660168379,MRO,mro_theorem_radius_model,tail_probability,ramp_tail_surrogate,outside_theorem_scope,False,,0.6684596480132863,0.1,,,1.0,False,probability_unit_interval,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.03162277660168379,MRO,mro_theorem_radius_model,mean_task_loss,original_mro_mean_task_loss,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.03162277660168379,MRO,mro_theorem_radius_model,mean_active_score,original_mro_mean_active_score,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.1,PAFO,pafo_model,tail_probability,P(pafo_score>tau),valid_nonvacuous,True,0.050000000000000044,0.6684596480132863,0.1,0.48088952514359234,0.48088952514359234,1.0,True,probability_unit_interval,0.48088952514359234,,,
+logistic,0.1,PAFO,pafo_model,mean_task_loss,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,1.3330522819375226,1.3330522819375226,2.050466531456611,True,exact_coordinate_box,0.48088952514359234,,,
+logistic,0.1,PAFO,pafo_model,mean_active_score,converted_from_p2l_tail,valid_nontrivial,True,0.050000000000000044,0.6684596480132863,0.1,1.3330522819375226,1.3330522819375226,2.050466531456611,True,exact_coordinate_box,0.48088952514359234,,,
+logistic,0.1,Gao,full_cvxpy_model,tail_probability,ramp_tail_surrogate,valid_vacuous,True,0.050000000000000044,0.6684596480132863,0.1,1437.9892523192507,1.0,1.0,False,probability_unit_interval,,4.297014091931186,0.011214953271028037,
+logistic,0.1,Gao,full_cvxpy_model,mean_task_loss,original_gao_mean_task_loss,valid_trivial_range_bound,True,0.050000000000000044,,,137.3509224527645,4.140232750955058,4.140232750955058,False,exact_coordinate_box,,4.297014091931186,0.011214953271028037,
+logistic,0.1,Gao,full_cvxpy_model,mean_active_score,gao_mean_pafo_active_score,valid_trivial_range_bound,True,0.050000000000000044,,,144.31833910001453,4.140232750955058,4.140232750955058,False,exact_coordinate_box,,4.297014091931186,0.011214953271028037,
+logistic,0.1,MRO,mro_theorem_radius_model,tail_probability,ramp_tail_surrogate,outside_theorem_scope,False,,0.6684596480132863,0.1,,,1.0,False,probability_unit_interval,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.1,MRO,mro_theorem_radius_model,mean_task_loss,original_mro_mean_task_loss,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.
+logistic,0.1,MRO,mro_theorem_radius_model,mean_active_score,original_mro_mean_active_score,not_instantiable,False,,,,,,,,exact_coordinate_box,,,,Original MRO theorem is unsupported for ordinary discrete-label SVM/logistic clustering because centroids can leave the label support.

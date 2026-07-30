@@ -168,7 +168,7 @@ certificate_track:
       proximal_bundle:
         proximal_eta: 2.0
         max_bundle_iterations: 100
-        master_max_iterations: 1600
+        master_max_iterations: 10000
         gap_negative_tolerance: 1.0e-06
         predicted_reduction_tolerance: 1.0e-07
       oracle_safe_prefix:

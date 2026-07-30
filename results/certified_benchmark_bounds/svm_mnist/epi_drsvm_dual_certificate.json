@@ -1,0 +1,44 @@
+[
+  {
+    "a_posteriori_empirical_gap_valid": true,
+    "cheap_dual_lower_bound": 9.137048974318737e-05,
+    "empirical_gap_bound": 0.011147425161934028,
+    "rho": 0.0001
+  },
+  {
+    "a_posteriori_empirical_gap_valid": true,
+    "cheap_dual_lower_bound": 0.00021318848817923974,
+    "empirical_gap_bound": 0.01140383093672392,
+    "rho": 0.00031622776601683794
+  },
+  {
+    "a_posteriori_empirical_gap_valid": true,
+    "cheap_dual_lower_bound": 0.0004863747477757824,
+    "empirical_gap_bound": 0.015977361385906576,
+    "rho": 0.001
+  },
+  {
+    "a_posteriori_empirical_gap_valid": true,
+    "cheap_dual_lower_bound": 0.006792191200996472,
+    "empirical_gap_bound": 0.01800607336286142,
+    "rho": 0.0031622776601683794
+  },
+  {
+    "a_posteriori_empirical_gap_valid": true,
+    "cheap_dual_lower_bound": 0.012965370218520305,
+    "empirical_gap_bound": 0.03090320137380405,
+    "rho": 0.01
+  },
+  {
+    "a_posteriori_empirical_gap_valid": true,
+    "cheap_dual_lower_bound": 0.03751171344589358,
+    "empirical_gap_bound": 0.04748950711716716,
+    "rho": 0.03162277660168379
+  },
+  {
+    "a_posteriori_empirical_gap_valid": true,
+    "cheap_dual_lower_bound": 0.09621048579666999,
+    "empirical_gap_bound": 0.08284565081626935,
+    "rho": 0.1
+  }
+]

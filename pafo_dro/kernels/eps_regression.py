@@ -55,6 +55,19 @@ def unpack(theta):
     return theta[:-1], float(theta[-1])
 
 
+def project_theta_radius(theta, theta_radius: float | None = None):
+    theta = np.asarray(theta, dtype=np.float64).reshape(-1)
+    if theta_radius is None:
+        return theta
+    radius = float(theta_radius)
+    if radius <= 0.0:
+        raise ValueError("theta_radius must be positive.")
+    norm = float(np.linalg.norm(theta))
+    if norm > radius:
+        theta = theta * (radius / max(norm, 1.0e-24))
+    return theta
+
+
 @dataclass
 class TimerStats:
     total_time: float = 0.0
@@ -1784,6 +1797,7 @@ def p2l_gradient_trust_region_score(
     oracle_safe_invariant_tolerance: float = 1e-9,
     correction_optimizer: str = "projected_subgradient",
     proximal_bundle_config: dict | None = None,
+    theta_radius: float | None = None,
     debug_print=False,
 ):
     N, d = X.shape
@@ -1930,7 +1944,7 @@ def p2l_gradient_trust_region_score(
         dimension=d + 1,
         evaluate_selected_objective_fn=bundle_selected_objective,
         evaluate_mean_loss_components_fn=bundle_mean_loss_components,
-        project_fn=lambda z: np.asarray(z, dtype=np.float64).reshape(-1),
+        project_fn=lambda z: project_theta_radius(z, theta_radius),
         oracle_residual_fn=bundle_oracle_residual,
     )
 
@@ -2081,7 +2095,7 @@ def p2l_gradient_trust_region_score(
                     outer_iter=outer_iter,
                 )
                 bundle_state = correction.bundle_state
-                beta, bias = unpack(correction.theta)
+                beta, bias = unpack(project_theta_radius(correction.theta, theta_radius))
                 steps_done = int(correction.bundle_iterations)
                 stats.solve_time += float(sum(correction.timing.values()))
                 bundle_selected_eval_time += float(correction.timing.get("selected_eval_time", 0.0))
@@ -2142,6 +2156,7 @@ def p2l_gradient_trust_region_score(
                         rng=rng,
                         L_est=L_est,
                     )
+                    beta, bias = unpack(project_theta_radius(pack(beta, bias), theta_radius))
                     steps_done += int(take)
                 stats.solve_time += time.perf_counter() - t_gate
                 stats.solve_calls += 1
@@ -2364,6 +2379,7 @@ def p2l_gradient_trust_region_score(
                 rng=rng,
                 L_est=L_est,
             )
+            beta, bias = unpack(project_theta_radius(pack(beta, bias), theta_radius))
             stats.solve_time += time.perf_counter() - t0
             stats.solve_calls += 1
 
@@ -2470,6 +2486,7 @@ def p2l_gradient_trust_region_score(
             )
             stats.selected_polish_mode = "adam_T_only_fallback"
 
+        beta, bias = unpack(project_theta_radius(pack(beta, bias), theta_radius))
         polish_time = time.perf_counter() - t_polish0
         stats.polish_time = float(polish_time)
         stats.solve_time += float(polish_time)

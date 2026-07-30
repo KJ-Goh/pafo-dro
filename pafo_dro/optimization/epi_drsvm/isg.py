@@ -18,6 +18,37 @@ def _fixed_order(n: int, seed: int) -> np.ndarray:
     return rng.permutation(n).astype(int)
 
 
+def _project_theorem_domain(
+    w: np.ndarray,
+    lam: float,
+    w_radius: float | None,
+    lambda_cap: float | None,
+) -> tuple[np.ndarray, float]:
+    w, lam = project_soc(w, lam)
+    r = float(np.linalg.norm(w))
+    B = float(w_radius) if w_radius is not None else float("inf")
+    L = float(lambda_cap) if lambda_cap is not None else float("inf")
+    if np.isfinite(B) or np.isfinite(L):
+        upper_s = min(B, L)
+        candidates = []
+        candidates.append((min(max(r, 0.0), upper_s), min(max(lam, min(max(r, 0.0), upper_s)), L)))
+        s_diag = min(max(0.5 * (r + lam), 0.0), upper_s)
+        candidates.append((s_diag, s_diag))
+        if np.isfinite(B) and B <= L:
+            candidates.append((B, min(max(lam, B), L)))
+        if np.isfinite(L):
+            candidates.append((min(max(r, 0.0), upper_s), L))
+        candidates.append((0.0, min(max(lam, 0.0), L)))
+        candidates.extend([(0.0, 0.0), (upper_s, upper_s)])
+        s, t = min(candidates, key=lambda st: (st[0] - r) ** 2 + (st[1] - lam) ** 2)
+        if r > 0.0:
+            w = w * (s / r)
+        else:
+            w = np.zeros_like(w)
+        lam = float(t)
+    return w, lam
+
+
 def solve_epi_isg(
     X: np.ndarray,
     y: np.ndarray,
@@ -28,6 +59,8 @@ def solve_epi_isg(
     theorem_mode: bool,
     X_test: np.ndarray | None = None,
     y_test: np.ndarray | None = None,
+    w_radius: float | None = None,
+    lambda_cap: float | None = None,
 ) -> EpiDRSVMFitResult:
     start = time.perf_counter()
     X = np.asarray(X, dtype=np.float64)
@@ -51,7 +84,7 @@ def solve_epi_isg(
         batch_size = max(1, int(config.batch_size))
     w = np.zeros(d, dtype=np.float64)
     lam = float(getattr(config, "initial_lambda", 1.0))
-    w, lam = project_soc(w, lam)
+    w, lam = _project_theorem_domain(w, lam, w_radius if theorem_mode else None, lambda_cap if theorem_mode else None)
     best_w = w.copy()
     best_lam = lam
     best_obj = drsvm_objective(X, y, w, lam, rho_w=rho_w, kappa_label=kappa_label)
@@ -81,7 +114,7 @@ def solve_epi_isg(
                 gl += gil
             gw /= float(idx.size)
             gl /= float(idx.size)
-            w, lam = project_soc(w - step * gw, lam - step * gl)
+            w, lam = _project_theorem_domain(w - step * gw, lam - step * gl, w_radius if theorem_mode else None, lambda_cap if theorem_mode else None)
             sample_updates += int(idx.size)
             soc_projections += 1
         obj = drsvm_objective(X, y, w, lam, rho_w=rho_w, kappa_label=kappa_label)
@@ -144,4 +177,3 @@ def solve_epi_isg(
         warnings=["linear_rate_assumption_unverified"],
         diagnostics={"epoch_trace": trace, "fixed_order_hash": order_hash, "cheap_dual_feasibility_residual": dual.feasibility_residual},
     )
-

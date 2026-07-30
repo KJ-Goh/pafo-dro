@@ -376,6 +376,7 @@ def solve_mro_svm_cvxpy(
     ridge_gamma: float = 0.0,
     w_radius: float | None = None,
     lambda_cap: float | None = None,
+    joint_radius: float | None = None,
 ) -> tuple[np.ndarray, float, float, float, str, str]:
     Abar = np.asarray(Abar, dtype=np.float64)
     weights = _normalize_weights(weights)
@@ -394,6 +395,8 @@ def solve_mro_svm_cvxpy(
         constraints.append(cp.norm(w, 2) <= float(w_radius))
     if lambda_cap is not None:
         constraints.append(lam <= float(lambda_cap))
+    if joint_radius is not None:
+        constraints.append(cp.norm(cp.hstack([w, lam]), 2) <= float(joint_radius))
     objective = float(rho) * lam + weights @ s
     if ridge_gamma > 0.0:
         objective += 0.5 * float(ridge_gamma) * cp.sum_squares(w)
@@ -417,6 +420,7 @@ def solve_mro_logistic_cvxpy(
     ridge_gamma: float = 0.0,
     w_radius: float | None = None,
     lambda_cap: float | None = None,
+    joint_radius: float | None = None,
 ) -> tuple[np.ndarray, float, float, float, str, str]:
     Abar = np.asarray(Abar, dtype=np.float64)
     weights = _normalize_weights(weights)
@@ -434,6 +438,8 @@ def solve_mro_logistic_cvxpy(
         constraints.append(cp.norm(w, 2) <= float(w_radius))
     if lambda_cap is not None:
         constraints.append(lam <= float(lambda_cap))
+    if joint_radius is not None:
+        constraints.append(cp.norm(cp.hstack([w, lam]), 2) <= float(joint_radius))
     objective = float(rho) * lam + weights @ s
     if ridge_gamma > 0.0:
         objective += 0.5 * float(ridge_gamma) * cp.sum_squares(w)

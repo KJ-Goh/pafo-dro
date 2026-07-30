@@ -1,0 +1,44 @@
+[
+  {
+    "a_posteriori_empirical_gap_valid": false,
+    "cheap_dual_lower_bound": "",
+    "empirical_gap_bound": "",
+    "rho": 0.0001
+  },
+  {
+    "a_posteriori_empirical_gap_valid": false,
+    "cheap_dual_lower_bound": "",
+    "empirical_gap_bound": "",
+    "rho": 0.00031622776601683794
+  },
+  {
+    "a_posteriori_empirical_gap_valid": false,
+    "cheap_dual_lower_bound": "",
+    "empirical_gap_bound": "",
+    "rho": 0.001
+  },
+  {
+    "a_posteriori_empirical_gap_valid": false,
+    "cheap_dual_lower_bound": "",
+    "empirical_gap_bound": "",
+    "rho": 0.0031622776601683794
+  },
+  {
+    "a_posteriori_empirical_gap_valid": false,
+    "cheap_dual_lower_bound": "",
+    "empirical_gap_bound": "",
+    "rho": 0.01
+  },
+  {
+    "a_posteriori_empirical_gap_valid": false,
+    "cheap_dual_lower_bound": "",
+    "empirical_gap_bound": "",
+    "rho": 0.03162277660168379
+  },
+  {
+    "a_posteriori_empirical_gap_valid": false,
+    "cheap_dual_lower_bound": "",
+    "empirical_gap_bound": "",
+    "rho": 0.1
+  }
+]

@@ -1,0 +1,9 @@
+{
+  "adaptive_empirical_claims_paper_theorem": false,
+  "gamma": 1.0,
+  "mode": "fixed_penalty_theorem",
+  "objective_parity_with_pafo": false,
+  "paper": "Li, Huang, So, NeurIPS 2019",
+  "rho_admm_condition": "rho_admm > (sqrt(3)+1)/(4N)",
+  "uses_ergodic_average": true
+}
